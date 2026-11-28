@@ -2,12 +2,12 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Tiger One — Messages</title>
   <style>
     :root { --orange:#E3783E; --orange-dark:#B65321; --ink:#17191C; --line:#DFE2E4; --muted:#70757C; }
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-    body { font-family: -apple-system, "Segoe UI", Roboto, sans-serif; margin: 0; background: #F4F5F5; color: var(--ink); display:flex; flex-direction:column; height:100dvh; }
+    body { font-family: -apple-system, "Segoe UI", Roboto, sans-serif; margin: 0; background: #F4F5F5; color: var(--ink); display:flex; flex-direction:column; height:100vh; height:100dvh; overflow:hidden; }
     header { background: var(--ink); color: #fff; padding: 16px 20px; }
     header h1 { margin: 0; font-size: 19px; }
     header p { margin: 4px 0 0; color: #cfd2d5; font-size: 14px; }
@@ -15,8 +15,9 @@
     .tabbar a, .tabbar button { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px 0; text-decoration: none; color: var(--muted); font-size: 11px; font-weight: 700; background: none; border: 0; margin: 0; }
     .tabbar .icon { font-size: 19px; }
     .tabbar a.active { color: var(--orange-dark); }
-    #thread { flex:1; overflow-y:auto; padding:14px 14px 6px; max-width:620px; width:100%; margin:0 auto; }
+    #thread { flex:1 1 0; min-height:0; overflow-y:auto; -webkit-overflow-scrolling:touch; padding:14px 14px 6px; max-width:620px; width:100%; margin:0 auto; }
     .empty { text-align:center; color:var(--muted); padding:40px 20px; }
+    header, .tabbar, form#send { flex-shrink:0; }
     form#send { display:flex; gap:8px; padding:10px 12px calc(10px + env(safe-area-inset-bottom)); background:#fff; border-top:1px solid var(--line); max-width:620px; width:100%; margin:0 auto; flex-wrap:wrap; }
     #refline { width:100%; font-size:13px; color:var(--muted); }
     #refline button { all:unset; color:#B42318; cursor:pointer; font-weight:700; margin-left:6px; }
@@ -29,6 +30,7 @@
   <meta name="theme-color" content="#17191C">
   <link rel="apple-touch-icon" href="/static/icon-192.png">
   <script src="/static/register-sw.js" defer></script>
+  <link rel="stylesheet" href="/static/driver-ui.css">
 </head>
 <body>
   <header><h1>Messages</h1><p>Chat with the office — everything stays in one place</p></header>
@@ -49,6 +51,22 @@
     <button id="send-btn" type="submit">Send</button>
     <div id="err"></div>
   </form>
+  <script>
+    // Size the screen to what's actually visible (handles tablet browser bars,
+    // rotation and the on-screen keyboard) so the typing box never drops off-screen.
+    (function () {
+      function fit() {
+        const h = (window.visualViewport && window.visualViewport.height) || window.innerHeight;
+        document.body.style.height = h + 'px';
+        const t = document.getElementById('thread'); if (t) t.scrollTop = t.scrollHeight;
+        window.scrollTo(0, 0);
+      }
+      fit();
+      window.addEventListener('resize', fit);
+      window.addEventListener('orientationchange', () => setTimeout(fit, 200));
+      if (window.visualViewport) window.visualViewport.addEventListener('resize', fit);
+    })();
+  </script>
   <script src="/static/chat.js"></script>
   <script>
     let refOrder = {{ ref_order.order_id if ref_order else 'null' }};

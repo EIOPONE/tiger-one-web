@@ -1,0 +1,25 @@
+/* Shared fixes for the driver app's top area (loaded after each page's own styles). */
+
+/* Keep the header clear of the phone status bar / notch when installed as an app */
+header { padding-top: calc(16px + env(safe-area-inset-top)); padding-left: max(20px, env(safe-area-inset-left)); padding-right: max(20px, env(safe-area-inset-right)); }
+
+/* Tab bar: every tab (links AND the log-out form) gets an equal share of the
+   width, so icons sit centred and nothing runs off the right edge. */
+.tabbar { display: flex; align-items: stretch; padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+.tabbar > a, .tabbar > form { flex: 1 1 0; min-width: 0; margin: 0; display: flex; }
+.tabbar a, .tabbar button {
+  position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 3px; padding: 8px 2px; text-align: center; line-height: 1.1; white-space: nowrap; font-family: inherit;
+}
+.tabbar form button { flex: 1 1 auto; width: 100%; }
+.tabbar .icon { display: block; line-height: 1; font-size: 22px; height: 26px; }
+/* unread badge floats over the corner of the icon instead of widening the label */
+.tabbar #msg-badge { position: absolute; top: 3px; left: calc(50% + 6px); margin: 0 !important; line-height: 1.5; min-width: 16px; text-align: center; }
+
+/* Short screens (tablet on its side): save vertical space */
+@media (max-height: 560px) {
+  header { padding-top: calc(8px + env(safe-area-inset-top)); padding-bottom: 8px; }
+  header p { display: none; }
+  .tabbar a, .tabbar button { padding: 5px 2px; }
+  .tabbar .icon { font-size: 18px; height: 20px; }
+}
