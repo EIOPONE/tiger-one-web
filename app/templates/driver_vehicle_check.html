@@ -38,6 +38,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Tiger One">
   <script src="/static/register-sw.js" defer></script>
+  <script src="/static/driver-badge.js" defer></script>
 </head>
 <body>
   <header>
@@ -46,6 +47,7 @@
   <nav class="tabbar">
     <a href="/driver"><span class="icon">🏠</span>Home</a>
     <a href="/driver/vehicle-check" class="active"><span class="icon">📋</span>Vehicle Check</a>
+    <a href="/driver/messages"><span class="icon">💬</span>Messages <span id="msg-badge" style="display:none;background:#E5484D;color:#fff;border-radius:999px;padding:0 6px;font-size:10px;">0</span></a>
     <form method="post" action="/web-logout"><button type="submit"><span class="icon">🔒</span>Log out</button></form>
   </nav>
   <main>

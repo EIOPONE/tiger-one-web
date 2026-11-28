@@ -51,6 +51,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Tiger One">
   <script src="/static/register-sw.js" defer></script>
+  <script src="/static/driver-badge.js" defer></script>
 </head>
 <body>
   <header>
@@ -60,6 +61,7 @@
   <nav class="tabbar">
     <a href="/driver"><span class="icon">🏠</span>Home</a>
     <a href="/driver/vehicle-check"><span class="icon">📋</span>Vehicle Check</a>
+    <a href="/driver/messages"><span class="icon">💬</span>Messages <span id="msg-badge" style="display:none;background:#E5484D;color:#fff;border-radius:999px;padding:0 6px;font-size:10px;">0</span></a>
     <form method="post" action="/web-logout"><button type="submit"><span class="icon">🔒</span>Log out</button></form>
   </nav>
   <main>
@@ -92,16 +94,17 @@
     {% if delivery.status not in ('Delivered', 'Cancelled') %}
     <div class="card" id="qty-card">
       <h2>Different amount delivered?</h2>
-      <p style="margin:0;color:var(--muted);font-size:14px;">If the actual drop was more or less than ordered, enter what you really poured. The order and invoice update automatically and the office is told.</p>
+      <p style="margin:0;color:var(--muted);font-size:14px;">If the actual drop was more or less than ordered, enter what you really poured. The office is told straight away and sorts the invoice.</p>
       {% for item in order.items %}
       <div class="qty-line">
         <div class="lbl">{{ item.description }} <span class="was">(ordered {{ '%g' % item.quantity }} {{ item.unit }})</span></div>
         <input type="number" inputmode="decimal" step="0.25" min="0.25" max="500" class="qty-input" data-item="{{ item.order_item_id }}" value="{{ '%g' % item.quantity }}">
       </div>
       {% endfor %}
-      <label for="qty-reason">Reason (optional)</label>
+      <label for="qty-reason">Notes for the office (optional)</label>
       <textarea id="qty-reason" rows="2" placeholder="e.g. ground took more than expected"></textarea>
       <button type="button" id="qty-save">Update quantity</button>
+      <a class="navigate-btn" href="/driver/messages?order={{ order.order_id }}">💬 Message the office about this job</a>
       <div class="msg-ok" id="qty-ok"></div>
       <div class="msg-err" id="qty-err"></div>
     </div>
@@ -191,10 +194,7 @@
               const el = document.querySelector(`.mix[data-item="${l.item_id}"] .qty-val`);
               if (el) el.textContent = parseFloat(l.quantity);
             });
-            const extra = parseFloat(data.extra_inc_vat);
-            let text = data.changed ? 'Updated — the office has been told.' : 'No change — quantity matches the order.';
-            if (data.changed && extra > 0) text += ` Extra to pay: £${extra.toFixed(2)} inc VAT.`;
-            else if (data.changed && extra < 0) text += ` Credit due: £${Math.abs(extra).toFixed(2)} inc VAT.`;
+            const text = data.changed ? 'Thanks — the office has been told about the new quantity.' : 'No change — quantity matches the order.';
             ok.textContent = text; ok.style.display = 'block';
           }
         } catch (e) { err.textContent = 'No connection — try again.'; err.style.display = 'block'; }

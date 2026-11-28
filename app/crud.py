@@ -1055,7 +1055,7 @@ def remove_push_subscription(db: Session, endpoint: str) -> None:
         db.flush()
 
 
-def notify_driver_new_job(db: Session, driver_user_id: int, title: str, body: str) -> None:
+def notify_driver_new_job(db: Session, driver_user_id: int, title: str, body: str, url: str = "/driver") -> None:
     """Pushes a real notification to every device that driver has
     enabled alerts on — best-effort in every sense: no subscriptions
     (alerts never turned on, or VAPID keys not configured) is a silent
@@ -1070,7 +1070,7 @@ def notify_driver_new_job(db: Session, driver_user_id: int, title: str, body: st
             select(models.PushSubscription).where(models.PushSubscription.driver_user_id == driver_user_id)
         ))
         for sub in subs:
-            result = push_client.send_push(sub.endpoint, sub.p256dh, sub.auth, title, body)
+            result = push_client.send_push(sub.endpoint, sub.p256dh, sub.auth, title, body, url)
             if result.expired:
                 db.delete(sub)
         db.flush()
@@ -1536,6 +1536,94 @@ def record_pod(
     return delivery
 
 
+# --- office <-> driver messages -------------------------------------------------------------
+
+MAX_MESSAGE_LENGTH = 2000
+
+
+def send_message(db: Session, driver_user_id: int, body: str, sender_name: str, from_office: bool,
+                 order_id: int | None = None) -> models.Message:
+    text = (body or "").strip()
+    if not text:
+        raise ValueError("Type a message first")
+    if len(text) > MAX_MESSAGE_LENGTH:
+        raise ValueError(f"Messages can be up to {MAX_MESSAGE_LENGTH} characters")
+    driver = db.get(models.AppUser, driver_user_id)
+    if not driver or driver.role != "Driver" or not driver.active:
+        raise ValueError("Driver not found")
+    if order_id and not db.get(models.Order, order_id):
+        order_id = None
+    msg = models.Message(
+        driver_user_id=driver_user_id, sender_name=sender_name, from_office=from_office,
+        body=text, order_id=order_id,
+    )
+    db.add(msg)
+    db.flush()
+    if from_office:
+        notify_driver_new_job(db, driver_user_id, f"Message from {sender_name or 'the office'}", text[:140], "/driver/messages")
+    return msg
+
+
+def get_thread(db: Session, driver_user_id: int, after_id: int = 0, limit: int = 300) -> list[models.Message]:
+    rows = list(db.scalars(
+        select(models.Message)
+        .where(models.Message.driver_user_id == driver_user_id, models.Message.message_id > after_id)
+        .order_by(models.Message.message_id.desc()).limit(limit)
+    ))
+    rows.reverse()
+    return rows
+
+
+def mark_thread_read(db: Session, driver_user_id: int, reader_is_office: bool) -> None:
+    """Marks messages written by the OTHER side as read."""
+    rows = db.scalars(select(models.Message).where(
+        models.Message.driver_user_id == driver_user_id,
+        models.Message.from_office.is_(not reader_is_office),
+        models.Message.read_at.is_(None),
+    ))
+    now = datetime.now(timezone.utc)
+    for m in rows:
+        m.read_at = now
+    db.flush()
+
+
+def unread_for_driver(db: Session, driver_user_id: int) -> int:
+    return db.scalar(select(func.count()).select_from(models.Message).where(
+        models.Message.driver_user_id == driver_user_id,
+        models.Message.from_office.is_(True), models.Message.read_at.is_(None))) or 0
+
+
+def unread_for_office(db: Session) -> int:
+    return db.scalar(select(func.count()).select_from(models.Message).where(
+        models.Message.from_office.is_(False), models.Message.read_at.is_(None))) or 0
+
+
+def office_conversations(db: Session) -> list[dict]:
+    """Every active driver with their latest message and unread count —
+    drivers with unread messages first, then most recent chat, then name."""
+    out = []
+    for driver in list_drivers(db):
+        last = db.scalar(select(models.Message).where(models.Message.driver_user_id == driver.user_id)
+                         .order_by(models.Message.message_id.desc()).limit(1))
+        unread = db.scalar(select(func.count()).select_from(models.Message).where(
+            models.Message.driver_user_id == driver.user_id,
+            models.Message.from_office.is_(False), models.Message.read_at.is_(None))) or 0
+        out.append({"driver": driver, "last": last, "unread": unread})
+    out.sort(key=lambda c: (-c["unread"], -(c["last"].message_id if c["last"] else 0), c["driver"].full_name))
+    return out
+
+
+def driver_messages_after(db: Session, after_id: int) -> list[models.Message]:
+    return list(db.scalars(
+        select(models.Message).where(models.Message.message_id > after_id, models.Message.from_office.is_(False))
+        .order_by(models.Message.message_id)
+    ))
+
+
+def latest_message_id(db: Session) -> int:
+    return db.scalar(select(func.max(models.Message.message_id))) or 0
+
+
 # --- driver-reported drop quantities ------------------------------------------------------
 
 MAX_DROP_QUANTITY = Decimal("500")  # sanity ceiling — nobody pours 500 m³ off one truck
@@ -1642,17 +1730,6 @@ def adjust_delivered_quantities(
             adjustments.append(row)
     db.flush()
     return adjustments
-
-
-def original_order_total(db: Session, order: models.Order) -> Decimal:
-    """What the order totalled before any still-open driver adjustments —
-    the figure the customer originally agreed to."""
-    rows = list(db.scalars(select(models.OrderAdjustment).where(
-        models.OrderAdjustment.order_id == order.order_id, models.OrderAdjustment.acknowledged_at.is_(None),
-    ).order_by(models.OrderAdjustment.adjustment_id)))
-    if not rows:
-        return Decimal(str(order.total))
-    return Decimal(str(rows[0].old_order_total))
 
 
 def adjustment_difference(adj: models.OrderAdjustment) -> Decimal:

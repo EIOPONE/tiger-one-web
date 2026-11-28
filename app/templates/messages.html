@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% block title %}Messages — Tiger One{% endblock %}
+{% block page_title %}Messages{% endblock %}
+{% block page_subtitle %}Chat with drivers — one conversation per driver, kept in the system.{% endblock %}
+{% block content %}
+<style>
+  .chat { display:grid; grid-template-columns: 260px 1fr; gap:16px; align-items:start; }
+  @media (max-width: 800px) { .chat { grid-template-columns: 1fr; } }
+  .conv a { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:12px 14px; border-bottom:1px solid var(--line, #DFE2E4); text-decoration:none; color:inherit; }
+  .conv a.sel { background:#FFF0E7; }
+  .conv .nm { font-weight:700; }
+  .conv .pv { font-size:12px; color:#70757C; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:170px; }
+  .conv .unr { background:#E5484D; color:#fff; border-radius:999px; padding:1px 8px; font-size:12px; font-weight:700; }
+  #thread { height:55vh; overflow-y:auto; padding:6px 2px; }
+  .bubble { max-width:75%; padding:9px 13px; border-radius:14px; margin:0 0 10px; white-space:pre-wrap; word-wrap:break-word; line-height:1.35; }
+  .bubble .meta { display:block; font-size:11px; opacity:.7; margin-top:3px; }
+  .bubble .re { display:inline-block; font-size:11px; font-weight:700; background:rgba(0,0,0,.08); border-radius:6px; padding:1px 6px; margin-bottom:3px; }
+  .from-driver { background:#fff; border:1px solid #DFE2E4; }
+  .from-office { background:#E3783E; color:#fff; margin-left:auto; }
+  #send { display:flex; gap:8px; margin-top:10px; }
+  #send textarea { flex:1; padding:10px; border:1px solid #DFE2E4; border-radius:10px; font-family:inherit; font-size:15px; resize:vertical; }
+</style>
+<div class="chat">
+  <div class="card conv" style="padding:0;">
+    {% for c in conversations %}
+    <a href="/messages?driver={{ c.driver.user_id }}" class="{{ 'sel' if selected and selected.user_id == c.driver.user_id }}">
+      <div><div class="nm">{{ c.driver.full_name }}</div><div class="pv">{{ c.last.body if c.last else 'No messages yet' }}</div></div>
+      {% if c.unread %}<span class="unr">{{ c.unread }}</span>{% endif %}
+    </a>
+    {% else %}<div class="empty" style="padding:20px;">No drivers added yet.</div>{% endfor %}
+  </div>
+  <div class="card">
+    {% if selected %}
+    <h2>{{ selected.full_name }}</h2>
+    <div id="thread">
+      <div class="empty" id="empty" {% if messages %}style="display:none;"{% endif %}>No messages yet — say hello below.</div>
+      {% for m in messages %}
+    <div class="bubble {{ 'from-office' if m.from_office else 'from-driver' }}" data-id="{{ m.id }}">{% if m.order_number %}<span class="re">Re: {{ m.order_number }}</span><br>{% endif %}{{ m.body }}<span class="meta">{{ m.sender }} · {{ m.time }}</span></div>
+    {% endfor %}
+    </div>
+    <form id="send">
+      <textarea id="body" rows="2" maxlength="2000" placeholder="Message {{ selected.full_name.split(' ')[0] }}…"></textarea>
+      <button class="btn btn-primary" type="submit" id="send-btn">Send</button>
+    </form>
+    <div id="err" style="color:#B42318;font-size:13px;margin-top:6px;display:none;"></div>
+    <p class="muted" style="margin-top:10px;font-size:12px;">The driver also gets a phone notification if they've turned on job alerts.</p>
+    {% else %}
+    <div class="empty">Add a driver first to start chatting.</div>
+    {% endif %}
+  </div>
+</div>
+{% if selected %}
+<script>
+  const driverId = {{ selected.user_id }};
+  const thread = document.getElementById('thread'), empty = document.getElementById('empty');
+  let lastId = Math.max(0, ...Array.from(document.querySelectorAll('.bubble')).map(b => +b.dataset.id));
+  thread.scrollTop = thread.scrollHeight;
+  function add(m) {
+    if (document.querySelector(`.bubble[data-id="${m.id}"]`)) return;
+    empty.style.display = 'none';
+    const el = document.createElement('div');
+    el.className = 'bubble ' + (m.from_office ? 'from-office' : 'from-driver'); el.dataset.id = m.id;
+    if (m.order_number) { const re = document.createElement('span'); re.className = 're'; re.textContent = 'Re: ' + m.order_number; el.appendChild(re); el.appendChild(document.createElement('br')); }
+    el.appendChild(document.createTextNode(m.body));
+    const meta = document.createElement('span'); meta.className = 'meta'; meta.textContent = m.sender + ' · ' + m.time;
+    el.appendChild(meta); thread.appendChild(el); lastId = Math.max(lastId, m.id);
+    thread.scrollTop = thread.scrollHeight;
+  }
+  document.getElementById('send').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const body = document.getElementById('body'), err = document.getElementById('err');
+    err.style.display = 'none';
+    if (!body.value.trim()) return;
+    const btn = document.getElementById('send-btn'); btn.disabled = true;
+    try {
+      const res = await fetch('/api/office/messages', { method: 'POST', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ driver_id: driverId, body: body.value }) });
+      const data = await res.json();
+      if (data.ok) { add(data.message); body.value = ''; } else { err.textContent = data.error || 'Could not send'; err.style.display = 'block'; }
+    } catch (x) { err.textContent = 'No connection — try again'; err.style.display = 'block'; }
+    btn.disabled = false;
+  });
+  document.getElementById('body').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) document.getElementById('send').requestSubmit();
+  });
+  async function poll() {
+    if (document.hidden) return;
+    try {
+      const res = await fetch(`/api/office/messages?driver=${driverId}&after=${lastId}`);
+      if (res.ok) (await res.json()).messages.forEach(add);
+    } catch (x) {}
+  }
+  setInterval(poll, 8000);
+</script>
+{% endif %}
+{% endblock %}

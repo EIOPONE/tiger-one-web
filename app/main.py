@@ -1543,6 +1543,123 @@ def notifications_deliveries_since(request: Request, since: str, db: Session = D
     } for d in deliveries]
 
 
+def _message_json(m: models.Message) -> dict:
+    return {
+        "id": m.message_id, "from_office": m.from_office, "sender": m.sender_name, "body": m.body,
+        "time": tz.uk_time_str(m.created_at, "%a %d %b %H:%M"),
+        "order_number": m.order.order_number if m.order else "",
+    }
+
+
+def _driver_or_none(request: Request, db: Session):
+    user = get_user_or_none(request, db)
+    return user if (user and user.role == "Driver") else None
+
+
+@app.get("/driver/messages", response_class=HTMLResponse)
+def driver_messages_page(request: Request, order: int = 0, db: Session = Depends(db_dependency)):
+    user = _driver_or_none(request, db)
+    if not user:
+        return RedirectResponse("/driver/login", status_code=303)
+    crud.mark_thread_read(db, user.user_id, reader_is_office=False)
+    ref = db.get(models.Order, order) if order else None
+    return templates.TemplateResponse(request, "driver_messages.html", {
+        "user": user, "messages": [_message_json(m) for m in crud.get_thread(db, user.user_id)],
+        "ref_order": ref,
+    })
+
+
+@app.post("/api/driver/messages")
+def driver_send_message(request: Request, payload: dict = Body(...), db: Session = Depends(db_dependency)):
+    user = _driver_or_none(request, db)
+    if not user:
+        return JSONResponse({"ok": False, "error": "Please log in again"}, status_code=401)
+    try:
+        msg = crud.send_message(db, user.user_id, str(payload.get("body") or ""), user.full_name,
+                                from_office=False, order_id=int(payload.get("order_id") or 0) or None)
+    except ValueError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    return {"ok": True, "message": _message_json(msg)}
+
+
+@app.get("/api/driver/messages")
+def driver_poll_messages(request: Request, after: int = 0, db: Session = Depends(db_dependency)):
+    """Called by the open chat page: returns anything new and marks it read."""
+    user = _driver_or_none(request, db)
+    if not user:
+        return JSONResponse({"messages": []}, status_code=401)
+    msgs = crud.get_thread(db, user.user_id, after_id=after)
+    crud.mark_thread_read(db, user.user_id, reader_is_office=False)
+    return {"messages": [_message_json(m) for m in msgs]}
+
+
+@app.get("/api/driver/messages/unread")
+def driver_unread_messages(request: Request, db: Session = Depends(db_dependency)):
+    user = _driver_or_none(request, db)
+    if not user:
+        return JSONResponse({"unread": 0}, status_code=401)
+    return {"unread": crud.unread_for_driver(db, user.user_id)}
+
+
+@app.get("/messages", response_class=HTMLResponse)
+def office_messages_page(request: Request, driver: int = 0, db: Session = Depends(db_dependency)):
+    user = require_office_user(request, db)
+    if isinstance(user, RedirectResponse):
+        return user
+    conversations = crud.office_conversations(db)
+    if not driver and conversations:
+        driver = conversations[0]["driver"].user_id
+    selected = next((c["driver"] for c in conversations if c["driver"].user_id == driver), None)
+    thread = []
+    if selected:
+        crud.mark_thread_read(db, selected.user_id, reader_is_office=True)
+        thread = [_message_json(m) for m in crud.get_thread(db, selected.user_id)]
+        # recompute so the just-opened thread no longer shows as unread
+        conversations = crud.office_conversations(db)
+    return templates.TemplateResponse(request, "messages.html", {
+        "user": user, "active": "messages", "conversations": conversations,
+        "selected": selected, "messages": thread, "tz": tz,
+    })
+
+
+@app.post("/api/office/messages")
+def office_send_message(request: Request, payload: dict = Body(...), db: Session = Depends(db_dependency)):
+    user = get_user_or_none(request, db)
+    if not user or user.role == "Driver":
+        return JSONResponse({"ok": False, "error": "Please log in again"}, status_code=401)
+    try:
+        msg = crud.send_message(db, int(payload.get("driver_id") or 0), str(payload.get("body") or ""),
+                                user.full_name, from_office=True)
+    except ValueError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    return {"ok": True, "message": _message_json(msg)}
+
+
+@app.get("/api/office/messages")
+def office_poll_messages(request: Request, driver: int, after: int = 0, db: Session = Depends(db_dependency)):
+    user = get_user_or_none(request, db)
+    if not user or user.role == "Driver":
+        return JSONResponse({"messages": []}, status_code=401)
+    msgs = crud.get_thread(db, driver, after_id=after)
+    crud.mark_thread_read(db, driver, reader_is_office=True)
+    return {"messages": [_message_json(m) for m in msgs]}
+
+
+@app.get("/api/notifications/messages")
+def notifications_messages(request: Request, after: int = -1, db: Session = Depends(db_dependency)):
+    """Office badge + toast: unread count always; new driver messages since
+    `after` (omit it on first call to just learn the latest id)."""
+    user = require_office_user(request, db)
+    if isinstance(user, RedirectResponse):
+        return JSONResponse({"unread": 0, "last_id": 0, "new": []}, status_code=401)
+    latest = crud.latest_message_id(db)
+    new = []
+    if after >= 0:
+        new = [{"id": m.message_id, "driver": m.sender_name, "body": m.body[:120]}
+               for m in crud.driver_messages_after(db, after)]
+    return {"unread": crud.unread_for_office(db), "last_id": latest, "new": new}
+
+
 # --- drop updates (driver changed the delivered quantity) ----------------------------------
 
 @app.get("/drop-updates", response_class=HTMLResponse)
@@ -1988,10 +2105,9 @@ def update_drop_quantities(token: str, payload: dict = Body(...), db: Session = 
         db.rollback()
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
     order = delivery.order
-    original_total = crud.original_order_total(db, order)
+    # Deliberately no money figures here — drivers don't see prices.
     return {
         "ok": True, "changed": bool(adjustments),
-        "extra_inc_vat": str(crud.money(Decimal(str(order.total)) - original_total)),
         "lines": [{"item_id": i.order_item_id, "quantity": str(i.quantity), "unit": i.unit} for i in order.items],
     }
 

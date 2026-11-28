@@ -110,6 +110,7 @@
       <a href="/" class="{{ 'active' if active=='dashboard' }}"><span class="dot"></span>Home</a>
       <a href="/quotes" class="{{ 'active' if active=='quotes' }}"><span class="dot"></span>Quotations</a>
       <a href="/orders" class="{{ 'active' if active=='orders' }}"><span class="dot"></span>Orders</a>
+      <a href="/messages" class="{{ 'active' if active=='messages' }}"><span class="dot"></span>Messages <span id="msg-badge-office" style="display:none;margin-left:auto;background:#E5484D;color:#fff;border-radius:999px;padding:1px 8px;font-size:12px;font-weight:700;"></span></a>
       <a href="/drop-updates" class="{{ 'active' if active=='drop-updates' }}"><span class="dot"></span>Drop Updates <span id="drop-badge" style="display:none;margin-left:auto;background:#E5484D;color:#fff;border-radius:999px;padding:1px 8px;font-size:12px;font-weight:700;"></span></a>
       <a href="/kanban" class="{{ 'active' if active=='kanban' }}"><span class="dot"></span>Job Board</a>
       <a href="/customers" class="{{ 'active' if active=='customers' }}"><span class="dot"></span>Customers</a>
@@ -168,10 +169,10 @@
       const stack = document.getElementById('toast-stack');
       let since = new Date().toISOString();  // only notify about drops completed after this page loaded
 
-      function showToast(text) {
+      function showToast(text, icon) {
         const el = document.createElement('div');
         el.style.cssText = 'background:#17191C;color:#fff;border-radius:10px;padding:14px 16px;box-shadow:0 8px 24px rgba(0,0,0,.25);display:flex;align-items:center;gap:12px;font-size:14px;max-width:320px;animation:toast-in .2s ease-out;';
-        el.innerHTML = `<span style="flex:1;">✅ ${text}</span><button style="background:none;border:0;color:#9aa0a8;font-size:16px;cursor:pointer;line-height:1;">✕</button>`;
+        el.innerHTML = `<span style="flex:1;">${icon || '✅'} ${text}</span><button style="background:none;border:0;color:#9aa0a8;font-size:16px;cursor:pointer;line-height:1;">✕</button>`;
         el.querySelector('button').onclick = () => el.remove();
         stack.appendChild(el);
         setTimeout(() => el.remove(), 15000);  // auto-clear after 15s if not dismissed
@@ -208,6 +209,22 @@
       }
       pollDrops();
       setInterval(pollDrops, 20000);
+
+      // Driver messages -> sidebar badge + toast
+      let msgAfter = -1;
+      async function pollMessages() {
+        try {
+          const res = await fetch('/api/notifications/messages' + (msgAfter >= 0 ? `?after=${msgAfter}` : ''));
+          if (!res.ok) return;
+          const data = await res.json();
+          const b = document.getElementById('msg-badge-office');
+          if (b) { b.textContent = data.unread; b.style.display = data.unread ? 'inline-block' : 'none'; }
+          if (location.pathname !== '/messages') data.new.forEach(m => showToast(`${m.driver}: ${m.body}`, '💬'));
+          msgAfter = data.last_id;
+        } catch (e) { /* retry next cycle */ }
+      }
+      pollMessages();
+      setInterval(pollMessages, 15000);
     })();
   </script>
   <style>

@@ -411,6 +411,24 @@ class OrderAdjustment(Base):
     order = relationship("Order")
 
 
+class Message(Base):
+    """Office <-> driver chat. One conversation per driver (driver_user_id is
+    the thread owner); from_office says which side wrote it. read_at is set
+    when the OTHER side has seen it — that drives the unread badges."""
+    __tablename__ = "messages"
+
+    message_id = Column(Integer, primary_key=True)
+    driver_user_id = Column(Integer, ForeignKey("app_users.user_id", ondelete="CASCADE"), nullable=False, index=True)
+    sender_name = Column(String, nullable=False, default="")
+    from_office = Column(Boolean, nullable=False, default=False)
+    body = Column(String, nullable=False)
+    order_id = Column(Integer, ForeignKey("orders.order_id", ondelete="SET NULL"), nullable=True)  # optional "re: job"
+    created_at = Column(DateTime, nullable=False, server_default=func.now())
+    read_at = Column(DateTime, nullable=True)
+
+    order = relationship("Order")
+
+
 class LocationPing(Base):
     """A single GPS ping from a driver's delivery page while a run is in progress."""
     __tablename__ = "location_pings"
