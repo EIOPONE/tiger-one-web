@@ -90,6 +90,7 @@ def generate_pod_pdf(delivery: models.Delivery, upload_dir: Path, logo_path: Pat
 
     field("Customer", order.customer.display_name)
     field("Project", order.project)
+    field("Delivered", "; ".join(f"{float(i.quantity):g} {i.unit} {i.description}" for i in order.items))
     field("Site address", order.site_address)
     field("Driver / vehicle", f"{delivery.driver_name} · {delivery.vehicle}".strip(" ·"))
     field("Signed by", delivery.pod_signed_by)

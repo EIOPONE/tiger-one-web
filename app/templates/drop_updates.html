@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}Drop Updates — Tiger One{% endblock %}
+{% block page_title %}Drop updates{% endblock %}
+{% block page_subtitle %}Drivers changed the quantity actually delivered — the order has already been updated. Collect the extra or send the updated invoice, then tick it off.{% endblock %}
+{% block content %}
+
+<div class="card">
+  <h2>Needs action</h2>
+  {% if open_items %}
+  <table>
+    <tr><th>Order</th><th>Customer</th><th>Change</th><th>Money (inc VAT)</th><th>Invoice</th><th>By</th><th></th></tr>
+    {% for a in open_items %}
+    {% set d = diff(a) %}
+    <tr>
+      <td><b>{{ a.order.order_number }}</b><div class="muted">{{ a.created_at | uk_time }}</div></td>
+      <td>{{ a.order.customer.display_name }}<div class="muted">{{ a.description }}</div></td>
+      <td>{{ '%g' % a.old_quantity }} → <b>{{ '%g' % a.new_quantity }}</b> {{ a.unit }}{% if a.reason %}<div class="muted">“{{ a.reason }}”</div>{% endif %}</td>
+      <td>
+        {% if d > 0 %}<span class="pill pill-confirmed">Take £{{ '%.2f' % d }} extra</span>
+        {% elif d < 0 %}<span class="pill">Credit £{{ '%.2f' % (-d) }}</span>
+        {% else %}—{% endif %}
+      </td>
+      <td>
+        {% if a.invoice_status == 'updated' %}<span class="pill pill-completed">Xero invoice updated</span>
+        {% elif a.invoice_status == 'failed' %}
+          <span class="pill" style="background:#FDECEA;color:#B42318;">Couldn't update invoice</span>
+          <form method="post" action="/drop-updates/{{ a.adjustment_id }}/retry-invoice" style="margin-top:6px;"><button class="btn btn-outline btn-small" type="submit">Retry</button></form>
+          <div class="muted">If it was already paid, amend it in Xero by hand.</div>
+        {% else %}<span class="muted">No invoice yet — it will use the new quantity when the order is completed</span>{% endif %}
+      </td>
+      <td>{{ a.adjusted_by }}</td>
+      <td><form method="post" action="/drop-updates/{{ a.adjustment_id }}/acknowledge"><button class="btn btn-primary btn-small" type="submit">Done</button></form></td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% else %}
+  <div class="empty">Nothing waiting — no drop quantities have been changed.</div>
+  {% endif %}
+</div>
+
+{% if done_items %}
+<div class="card">
+  <h2>Recently dealt with</h2>
+  <table>
+    <tr><th>Order</th><th>Change</th><th>Money (inc VAT)</th><th>Done by</th></tr>
+    {% for a in done_items %}
+    <tr>
+      <td>{{ a.order.order_number }} — {{ a.order.customer.display_name }}</td>
+      <td>{{ '%g' % a.old_quantity }} → {{ '%g' % a.new_quantity }} {{ a.unit }}</td>
+      <td>£{{ '%.2f' % diff(a) }}</td>
+      <td>{{ a.acknowledged_by }} · {{ a.acknowledged_at | uk_time }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+</div>
+{% endif %}
+{% endblock %}

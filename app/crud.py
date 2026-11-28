@@ -880,6 +880,7 @@ def _rebuild_order_reservations(db: Session, order: models.Order) -> None:
             order_id=order.order_id, material_id=material_id, quantity=required,
         ))
     db.flush()
+    db.expire(order, ["reservations"])  # rows were added directly, so reload the collection next time
 
 
 def set_order_status(db: Session, order_id: int, status: str) -> models.Order:
@@ -1533,6 +1534,177 @@ def record_pod(
     delivery.status = "Delivered"
     db.flush()
     return delivery
+
+
+# --- driver-reported drop quantities ------------------------------------------------------
+
+MAX_DROP_QUANTITY = Decimal("500")  # sanity ceiling — nobody pours 500 m³ off one truck
+
+
+def sync_invoice_update_to_xero(db: Session, order: models.Order) -> str:
+    """Pushes the order's current lines to its existing Xero invoice.
+    Returns 'none' (no invoice yet — nothing to amend; it'll be raised at the
+    new quantity when the order is completed), 'updated' or 'failed'. Never
+    raises, same best-effort rule as the other Xero pushes."""
+    if not order.xero_invoice_id:
+        return "none"
+    try:
+        connection = ensure_valid_xero_token(db, XERO_CLIENT_ID, XERO_CLIENT_SECRET)
+        if not connection:
+            return "failed"
+        xero_client.update_invoice_lines(connection.access_token, connection.tenant_id, order.xero_invoice_id, order)
+        order.xero_synced_at = datetime.now(timezone.utc)
+        db.flush()
+        return "updated"
+    except Exception:
+        return "failed"
+
+
+def _recalculate_order_totals(order: models.Order) -> None:
+    subtotal = money(sum((item.line_total for item in order.items), Decimal("0")))
+    tax_total = money(subtotal * Decimal(str(order.tax_rate)) / Decimal("100"))
+    order.subtotal = subtotal
+    order.tax_total = tax_total
+    order.total = subtotal + tax_total
+
+
+def adjust_delivered_quantities(
+    db: Session, delivery: models.Delivery, quantities: dict[int, object], reason: str, adjusted_by: str,
+) -> list[models.OrderAdjustment]:
+    """The driver says the actual drop differed from the order. Updates the
+    order lines + totals (and stock reservations), amends the Xero invoice if
+    one exists, and records an OrderAdjustment for the office to act on.
+    `quantities` maps order_item_id -> actual quantity delivered; unchanged
+    lines are ignored. Only allowed until the delivery is signed off — after
+    that the signed POD stands and the office edits the order instead."""
+    order = delivery.order
+    if delivery.status in ("Delivered", "Cancelled") or order.status == "Cancelled":
+        raise ValueError("This delivery is already signed off — ask the office to change the quantity")
+
+    items_by_id = {item.order_item_id: item for item in order.items}
+    changes = []
+    for raw_id, raw_qty in quantities.items():
+        item = items_by_id.get(int(raw_id))
+        if not item:
+            raise ValueError("That line isn't on this order")
+        try:
+            new_qty = Decimal(str(raw_qty)).quantize(Decimal("0.001"))
+        except Exception:
+            raise ValueError("Enter the quantity as a number")
+        if new_qty <= 0 or new_qty > MAX_DROP_QUANTITY:
+            raise ValueError(f"Quantity must be more than 0 and no more than {MAX_DROP_QUANTITY} {item.unit}")
+        if new_qty != Decimal(str(item.quantity)):
+            changes.append((item, new_qty))
+    if not changes:
+        return []
+
+    old_total = Decimal(str(order.total))
+    old_quantities = {item.order_item_id: Decimal(str(item.quantity)) for item, _ in changes}
+    for item, new_qty in changes:
+        item.quantity = new_qty
+        item.line_total = money(new_qty * Decimal(str(item.unit_price)))
+    db.flush()
+    _recalculate_order_totals(order)
+    db.flush()
+    _rebuild_order_reservations(db, order)
+    invoice_status = sync_invoice_update_to_xero(db, order)
+    new_total = Decimal(str(order.total))
+
+    adjustments = []
+    for item, new_qty in changes:
+        # A second edit of the same line before the office has dealt with the
+        # first stays ONE row (original -> latest), so they see the net change.
+        open_row = db.scalar(select(models.OrderAdjustment).where(
+            models.OrderAdjustment.order_id == order.order_id,
+            models.OrderAdjustment.order_item_id == item.order_item_id,
+            models.OrderAdjustment.acknowledged_at.is_(None),
+        ))
+        if open_row:
+            open_row.new_quantity = new_qty
+            open_row.new_order_total = new_total
+            open_row.reason = reason.strip() or open_row.reason
+            open_row.adjusted_by = adjusted_by
+            open_row.invoice_status = invoice_status
+            open_row.created_at = datetime.now(timezone.utc)
+            if open_row.new_quantity == open_row.old_quantity:
+                db.delete(open_row)  # driver put it back to the ordered amount
+                continue
+            adjustments.append(open_row)
+        else:
+            row = models.OrderAdjustment(
+                order_id=order.order_id, delivery_id=delivery.delivery_id, order_item_id=item.order_item_id,
+                description=item.description, unit=item.unit,
+                old_quantity=old_quantities[item.order_item_id], new_quantity=new_qty,
+                unit_price=item.unit_price, old_order_total=old_total, new_order_total=new_total,
+                reason=reason.strip(), adjusted_by=adjusted_by, invoice_status=invoice_status,
+            )
+            db.add(row)
+            adjustments.append(row)
+    db.flush()
+    return adjustments
+
+
+def original_order_total(db: Session, order: models.Order) -> Decimal:
+    """What the order totalled before any still-open driver adjustments —
+    the figure the customer originally agreed to."""
+    rows = list(db.scalars(select(models.OrderAdjustment).where(
+        models.OrderAdjustment.order_id == order.order_id, models.OrderAdjustment.acknowledged_at.is_(None),
+    ).order_by(models.OrderAdjustment.adjustment_id)))
+    if not rows:
+        return Decimal(str(order.total))
+    return Decimal(str(rows[0].old_order_total))
+
+
+def adjustment_difference(adj: models.OrderAdjustment) -> Decimal:
+    """Money difference (inc VAT) caused by this adjustment — positive means
+    the customer owes extra, negative means a credit/refund is due."""
+    return money(Decimal(str(adj.new_order_total)) - Decimal(str(adj.old_order_total)))
+
+
+def open_adjustments(db: Session) -> list[models.OrderAdjustment]:
+    return list(db.scalars(
+        select(models.OrderAdjustment)
+        .where(models.OrderAdjustment.acknowledged_at.is_(None))
+        .order_by(models.OrderAdjustment.created_at.desc())
+    ))
+
+
+def recent_acknowledged_adjustments(db: Session, limit: int = 20) -> list[models.OrderAdjustment]:
+    return list(db.scalars(
+        select(models.OrderAdjustment)
+        .where(models.OrderAdjustment.acknowledged_at.is_not(None))
+        .order_by(models.OrderAdjustment.acknowledged_at.desc()).limit(limit)
+    ))
+
+
+def adjustments_since(db: Session, since: datetime) -> list[models.OrderAdjustment]:
+    return list(db.scalars(
+        select(models.OrderAdjustment)
+        .where(models.OrderAdjustment.created_at > since, models.OrderAdjustment.acknowledged_at.is_(None))
+        .order_by(models.OrderAdjustment.created_at)
+    ))
+
+
+def acknowledge_adjustment(db: Session, adjustment_id: int, username: str) -> None:
+    adj = db.get(models.OrderAdjustment, adjustment_id)
+    if adj and adj.acknowledged_at is None:
+        adj.acknowledged_at = datetime.now(timezone.utc)
+        adj.acknowledged_by = username
+        db.flush()
+
+
+def retry_adjustment_invoice(db: Session, adjustment_id: int) -> str:
+    """Re-tries the Xero amend for an adjustment whose first attempt failed."""
+    adj = db.get(models.OrderAdjustment, adjustment_id)
+    if not adj:
+        raise ValueError("Adjustment not found")
+    status = sync_invoice_update_to_xero(db, adj.order)
+    for other in db.scalars(select(models.OrderAdjustment).where(
+        models.OrderAdjustment.order_id == adj.order_id, models.OrderAdjustment.acknowledged_at.is_(None),
+    )):
+        other.invoice_status = status
+    db.flush()
+    return status
 
 
 # --- Xero -----------------------------------------------------------------------------

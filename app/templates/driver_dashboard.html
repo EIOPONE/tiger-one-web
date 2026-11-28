@@ -107,6 +107,8 @@
             <div class="project">{{ j.order.project or j.order.customer.display_name }}</div>
             <div class="customer">{{ j.order.customer.display_name }}</div>
             {% if j.order.site_address %}<div class="address">📍 {{ j.order.site_address }}</div>{% endif %}
+            {% for item in j.order.items %}<div class="customer" style="font-weight:700;color:var(--ink);">🧱 {{ '%g' % item.quantity }} {{ item.unit }} · {{ item.description }}</div>{% endfor %}
+            {% if j.order.commercial_notes %}<div class="customer" style="white-space:pre-line;">📝 {{ j.order.commercial_notes }}</div>{% endif %}
           </div>
           <span class="pill {{ 'delivered' if j.status == 'Delivered' }}">{{ j.status }}</span>
         </div>

@@ -110,6 +110,7 @@
       <a href="/" class="{{ 'active' if active=='dashboard' }}"><span class="dot"></span>Home</a>
       <a href="/quotes" class="{{ 'active' if active=='quotes' }}"><span class="dot"></span>Quotations</a>
       <a href="/orders" class="{{ 'active' if active=='orders' }}"><span class="dot"></span>Orders</a>
+      <a href="/drop-updates" class="{{ 'active' if active=='drop-updates' }}"><span class="dot"></span>Drop Updates <span id="drop-badge" style="display:none;margin-left:auto;background:#E5484D;color:#fff;border-radius:999px;padding:1px 8px;font-size:12px;font-weight:700;"></span></a>
       <a href="/kanban" class="{{ 'active' if active=='kanban' }}"><span class="dot"></span>Job Board</a>
       <a href="/customers" class="{{ 'active' if active=='customers' }}"><span class="dot"></span>Customers</a>
       <a href="/materials" class="{{ 'active' if active=='materials' }}"><span class="dot"></span>Materials</a>
@@ -187,6 +188,26 @@
         } catch (e) { /* quietly retry next cycle */ }
       }
       setInterval(poll, 20000);
+
+      // Driver changed a delivered quantity -> toast + sidebar badge
+      let adjSince = new Date().toISOString();
+      async function pollDrops() {
+        try {
+          const res = await fetch(`/api/notifications/drop-updates?since=${encodeURIComponent(adjSince)}`);
+          if (!res.ok) return;
+          const data = await res.json();
+          const badge = document.getElementById('drop-badge');
+          if (badge) { badge.textContent = data.open; badge.style.display = data.open ? 'inline-block' : 'none'; }
+          data.new.forEach(a => {
+            const d = parseFloat(a.difference);
+            const money = d > 0 ? `take £${d.toFixed(2)} extra` : d < 0 ? `credit £${Math.abs(d).toFixed(2)}` : 'check invoice';
+            showToast(`${a.order_number} drop updated ${parseFloat(a.old)} → ${parseFloat(a.new)} ${a.unit} — ${money}`);
+            adjSince = a.created_at;
+          });
+        } catch (e) { /* retry next cycle */ }
+      }
+      pollDrops();
+      setInterval(pollDrops, 20000);
     })();
   </script>
   <style>

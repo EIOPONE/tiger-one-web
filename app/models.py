@@ -379,6 +379,38 @@ class Delivery(Base):
     )
 
 
+class OrderAdjustment(Base):
+    """A driver changed the quantity actually dropped (e.g. ordered 7 m³,
+    delivered 9 m³). The order line, totals and — if one already exists —
+    the Xero invoice are updated automatically; this row is the paper trail
+    and the office to-do ("take payment for the extra / send the updated
+    invoice") until someone acknowledges it."""
+    __tablename__ = "order_adjustments"
+
+    adjustment_id = Column(Integer, primary_key=True)
+    order_id = Column(Integer, ForeignKey("orders.order_id", ondelete="CASCADE"), nullable=False)
+    delivery_id = Column(Integer, ForeignKey("deliveries.delivery_id", ondelete="SET NULL"), nullable=True)
+    order_item_id = Column(Integer, nullable=True)  # the line that changed (no FK: lines are rebuilt on office edits)
+    description = Column(String, nullable=False, default="")
+    unit = Column(String, nullable=False, default="m³")
+    old_quantity = Column(Numeric(14, 3), nullable=False)
+    new_quantity = Column(Numeric(14, 3), nullable=False)
+    unit_price = Column(Numeric(14, 2), nullable=False, default=0)
+    old_order_total = Column(Numeric(14, 2), nullable=False, default=0)   # inc VAT, before the driver's change
+    new_order_total = Column(Numeric(14, 2), nullable=False, default=0)   # inc VAT, after
+    reason = Column(String, nullable=False, default="")
+    adjusted_by = Column(String, nullable=False, default="")
+    created_at = Column(DateTime, nullable=False, server_default=func.now())
+    # 'none'    = no Xero invoice yet — it will be raised at the new quantity when the order is completed
+    # 'updated' = existing Xero invoice amended automatically
+    # 'failed'  = invoice exists but couldn't be amended (paid, Xero down...) — office must fix by hand
+    invoice_status = Column(String, nullable=False, default="none")
+    acknowledged_at = Column(DateTime, nullable=True)
+    acknowledged_by = Column(String, nullable=False, default="")
+
+    order = relationship("Order")
+
+
 class LocationPing(Base):
     """A single GPS ping from a driver's delivery page while a run is in progress."""
     __tablename__ = "location_pings"

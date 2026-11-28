@@ -27,6 +27,18 @@
     #confirm { display: none; text-align: center; padding: 30px 16px; }
     #confirm .tick { font-size: 44px; }
     #confirm a { display: block; margin-top: 18px; background: var(--ink); color: #fff; text-decoration: none; padding: 16px; border-radius: 12px; font-weight: 700; }
+    .mix { display:flex; justify-content:space-between; align-items:baseline; gap:12px; padding:10px 0; border-top:1px solid var(--line); }
+    .mix:first-of-type { border-top:0; }
+    .mix .name { font-weight:700; font-size:16px; }
+    .mix .qty { font-weight:800; font-size:18px; white-space:nowrap; }
+    .notes { background:#FFF7E6; border:1px solid #F0D9A8; border-radius:10px; padding:10px 12px; margin-top:10px; font-size:14px; white-space:pre-line; }
+    input[type=number] { width:100%; padding:12px; border:1px solid var(--line); border-radius:10px; font-size:18px; }
+    textarea { width:100%; padding:12px; border:1px solid var(--line); border-radius:10px; font-size:15px; font-family:inherit; }
+    .qty-line { margin-top:12px; }
+    .qty-line .lbl { font-size:14px; font-weight:700; }
+    .qty-line .was { font-size:13px; color:var(--muted); font-weight:400; }
+    .msg-ok { background:#E7F3ED; border:1px solid #BEE3CE; color:var(--green); border-radius:10px; padding:10px 12px; margin-top:12px; font-weight:700; font-size:14px; display:none; }
+    .msg-err { background:#FDECEA; color:#B42318; border-radius:10px; padding:10px 12px; margin-top:12px; font-weight:700; font-size:14px; display:none; }
     .tabbar { position: sticky; top: 0; z-index: 20; display: flex; background: #fff; border-bottom: 1px solid var(--line); }
     .tabbar a, .tabbar button { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px 0; text-decoration: none; color: var(--muted); font-size: 11px; font-weight: 700; background: none; border: 0; margin: 0; }
     .tabbar .icon { font-size: 19px; }
@@ -62,6 +74,38 @@
       <a class="navigate-btn" href="https://www.google.com/maps/search/?api=1&query={{ order.site_address|urlencode }}" target="_blank">📍 Navigate to site</a>
       {% endif %}
     </div>
+
+    <div class="card">
+      <h2>What you're delivering</h2>
+      <div id="mix-list">
+      {% for item in order.items %}
+      <div class="mix" data-item="{{ item.order_item_id }}">
+        <span class="name">{{ item.description }}</span>
+        <span class="qty"><span class="qty-val">{{ '%g' % item.quantity }}</span> {{ item.unit }}</span>
+      </div>
+      {% endfor %}
+      </div>
+      {% if order.project %}<div class="row" style="margin-top:6px;"><span>Job</span><span style="white-space:normal;">{{ order.project }}</span></div>{% endif %}
+      {% if order.commercial_notes %}<div class="notes">📝 {{ order.commercial_notes }}</div>{% endif %}
+    </div>
+
+    {% if delivery.status not in ('Delivered', 'Cancelled') %}
+    <div class="card" id="qty-card">
+      <h2>Different amount delivered?</h2>
+      <p style="margin:0;color:var(--muted);font-size:14px;">If the actual drop was more or less than ordered, enter what you really poured. The order and invoice update automatically and the office is told.</p>
+      {% for item in order.items %}
+      <div class="qty-line">
+        <div class="lbl">{{ item.description }} <span class="was">(ordered {{ '%g' % item.quantity }} {{ item.unit }})</span></div>
+        <input type="number" inputmode="decimal" step="0.25" min="0.25" max="500" class="qty-input" data-item="{{ item.order_item_id }}" value="{{ '%g' % item.quantity }}">
+      </div>
+      {% endfor %}
+      <label for="qty-reason">Reason (optional)</label>
+      <textarea id="qty-reason" rows="2" placeholder="e.g. ground took more than expected"></textarea>
+      <button type="button" id="qty-save">Update quantity</button>
+      <div class="msg-ok" id="qty-ok"></div>
+      <div class="msg-err" id="qty-err"></div>
+    </div>
+    {% endif %}
 
     {% if delivery.status != 'Delivered' %}
     <form id="pod-form" class="card">
@@ -124,6 +168,38 @@
         (p) => { lastPos = p.coords; sendPing(p.coords.latitude, p.coords.longitude); },
         () => {}, { enableHighAccuracy: true, maximumAge: 15000 }
       );
+    }
+
+    // --- driver reports a different delivered quantity ---
+    const qtySave = document.getElementById('qty-save');
+    if (qtySave) {
+      qtySave.addEventListener('click', async () => {
+        const ok = document.getElementById('qty-ok'), err = document.getElementById('qty-err');
+        ok.style.display = 'none'; err.style.display = 'none';
+        const quantities = {};
+        document.querySelectorAll('.qty-input').forEach(i => { quantities[i.dataset.item] = i.value; });
+        qtySave.disabled = true;
+        try {
+          const res = await fetch(`/api/deliveries/${token}/quantities`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ quantities, reason: document.getElementById('qty-reason').value }),
+          });
+          const data = await res.json();
+          if (!data.ok) { err.textContent = data.error || 'Could not update — try again.'; err.style.display = 'block'; }
+          else {
+            (data.lines || []).forEach(l => {
+              const el = document.querySelector(`.mix[data-item="${l.item_id}"] .qty-val`);
+              if (el) el.textContent = parseFloat(l.quantity);
+            });
+            const extra = parseFloat(data.extra_inc_vat);
+            let text = data.changed ? 'Updated — the office has been told.' : 'No change — quantity matches the order.';
+            if (data.changed && extra > 0) text += ` Extra to pay: £${extra.toFixed(2)} inc VAT.`;
+            else if (data.changed && extra < 0) text += ` Credit due: £${Math.abs(extra).toFixed(2)} inc VAT.`;
+            ok.textContent = text; ok.style.display = 'block';
+          }
+        } catch (e) { err.textContent = 'No connection — try again.'; err.style.display = 'block'; }
+        qtySave.disabled = false;
+      });
     }
 
     // --- POD submit ---

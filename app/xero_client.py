@@ -114,20 +114,22 @@ def find_or_create_contact(access_token: str, tenant_id: str, customer) -> str:
     return resp.json()["Contacts"][0]["ContactID"]
 
 
-def create_invoice(access_token: str, tenant_id: str, order, xero_contact_id: str) -> tuple[str, str]:
-    """Creates an AUTHORISED invoice in Xero for a completed order. Returns
-    (InvoiceID, InvoiceNumber)."""
-    headers = _headers(access_token, tenant_id)
-    line_items = [{
+def _invoice_line_items(order) -> list[dict]:
+    return [{
         "Description": f"{item.description} ({item.quantity} {item.unit})",
         "Quantity": float(item.quantity), "UnitAmount": float(item.unit_price),
         "AccountCode": "200",  # standard Xero default sales account code
     } for item in order.items]
 
+
+def create_invoice(access_token: str, tenant_id: str, order, xero_contact_id: str) -> tuple[str, str]:
+    """Creates an AUTHORISED invoice in Xero for a completed order. Returns
+    (InvoiceID, InvoiceNumber)."""
+    headers = _headers(access_token, tenant_id)
     payload = {"Invoices": [{
         "Type": "ACCREC",
         "Contact": {"ContactID": xero_contact_id},
-        "LineItems": line_items,
+        "LineItems": _invoice_line_items(order),
         "Reference": order.order_number,
         "Status": "AUTHORISED",
     }]}
@@ -136,6 +138,21 @@ def create_invoice(access_token: str, tenant_id: str, order, xero_contact_id: st
         raise XeroError(f"Could not create Xero invoice: {resp.status_code} {resp.text}")
     invoice = resp.json()["Invoices"][0]
     return invoice["InvoiceID"], invoice.get("InvoiceNumber", "")
+
+
+def update_invoice_lines(access_token: str, tenant_id: str, invoice_id: str, order) -> None:
+    """Replaces the line items on an existing invoice with the order's
+    current lines (used when a driver reports a different delivered
+    quantity). Xero refuses this for paid/voided invoices — that surfaces as
+    XeroError and the caller flags it for the office."""
+    headers = _headers(access_token, tenant_id)
+    payload = {"Invoices": [{
+        "InvoiceID": invoice_id,
+        "LineItems": _invoice_line_items(order),
+    }]}
+    resp = _post(f"{API_BASE}/Invoices/{invoice_id}", headers=headers, json=payload)
+    if resp.status_code not in (200, 201):
+        raise XeroError(f"Could not update Xero invoice: {resp.status_code} {resp.text}")
 
 
 def is_expired(expires_at: datetime) -> bool:

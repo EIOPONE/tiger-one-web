@@ -436,6 +436,16 @@ An always-on tablet at the yard where drivers tap their name and enter their PIN
 
 **Security:** the PIN is re-checked on every action; 5 wrong PINs locks that driver for 60 seconds (counter is in memory, so it resets on app restart). Office users cannot use the kiosk. Reprint any old QR codes from the onrender address so they point at tigerone.app.
 
+## Job details and drop updates (driver reports the actual quantity)
+
+**Driver side:** each job on the driver page shows the mix, quantity and any order notes; the job page has a "What you're delivering" card. If the real drop differs (e.g. 7 m3 ordered, 9 m3 poured) the driver enters the actual quantity under "Different amount delivered?" before signing off. They are told the extra (or credit) to collect, inc VAT. The signed POD prints the delivered quantity.
+
+**What happens automatically:** the order line, totals and stock reservation update; the office gets a pop-up and a red badge on **Drop Updates** in the sidebar; if the order already has a Xero invoice it is amended in Xero. If there is no invoice yet (invoices are raised when an order is marked Completed) it simply uses the new quantity then.
+
+**Office:** the Drop Updates page shows what changed, the money difference (take extra / credit), and whether the Xero invoice was updated. If Xero could not be updated (already paid, Xero down) it says so with a Retry button - amend by hand in Xero if paid. Tick **Done** once the payment/invoice is dealt with.
+
+Limits: drivers can only change quantities until the delivery is signed off (after that the office edits the order); quantities up to 500; if one order has several deliveries the change applies to the order lines.
+
 ## Installable driver app (PWA)
 
 All driver-facing pages now link a proper web app manifest and a

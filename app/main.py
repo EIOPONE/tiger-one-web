@@ -1543,6 +1543,62 @@ def notifications_deliveries_since(request: Request, since: str, db: Session = D
     } for d in deliveries]
 
 
+# --- drop updates (driver changed the delivered quantity) ----------------------------------
+
+@app.get("/drop-updates", response_class=HTMLResponse)
+def drop_updates_page(request: Request, db: Session = Depends(db_dependency)):
+    user = require_office_user(request, db)
+    if isinstance(user, RedirectResponse):
+        return user
+    return templates.TemplateResponse(request, "drop_updates.html", {
+        "user": user, "active": "drop-updates",
+        "open_items": crud.open_adjustments(db),
+        "done_items": crud.recent_acknowledged_adjustments(db),
+        "diff": crud.adjustment_difference,
+    })
+
+
+@app.post("/drop-updates/{adjustment_id}/acknowledge")
+def drop_updates_acknowledge(request: Request, adjustment_id: int, db: Session = Depends(db_dependency)):
+    user = require_office_user(request, db)
+    if isinstance(user, RedirectResponse):
+        return user
+    crud.acknowledge_adjustment(db, adjustment_id, user.full_name)
+    return RedirectResponse("/drop-updates", status_code=303)
+
+
+@app.post("/drop-updates/{adjustment_id}/retry-invoice")
+def drop_updates_retry_invoice(request: Request, adjustment_id: int, db: Session = Depends(db_dependency)):
+    user = require_office_user(request, db)
+    if isinstance(user, RedirectResponse):
+        return user
+    crud.retry_adjustment_invoice(db, adjustment_id)
+    return RedirectResponse("/drop-updates", status_code=303)
+
+
+@app.get("/api/notifications/drop-updates")
+def notifications_drop_updates(request: Request, since: str = "", db: Session = Depends(db_dependency)):
+    """Powers the sidebar badge (open count) and the pop-up toast for any
+    drop update raised since the page loaded."""
+    user = require_office_user(request, db)
+    if isinstance(user, RedirectResponse):
+        return JSONResponse({"open": 0, "new": []}, status_code=401)
+    new = []
+    if since:
+        try:
+            new = crud.adjustments_since(db, datetime.fromisoformat(since))
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid 'since' timestamp")
+    return {
+        "open": len(crud.open_adjustments(db)),
+        "new": [{
+            "order_number": a.order.order_number, "customer_name": a.order.customer.display_name,
+            "old": str(a.old_quantity), "new": str(a.new_quantity), "unit": a.unit,
+            "difference": str(crud.adjustment_difference(a)), "created_at": tz.utc_iso(a.created_at),
+        } for a in new],
+    }
+
+
 # --- sales reports -----------------------------------------------------------------------
 
 @app.get("/reports", response_class=HTMLResponse)
@@ -1914,6 +1970,30 @@ def driver_page(token: str, request: Request, db: Session = Depends(db_dependenc
     return templates.TemplateResponse(request, "delivery.html", {
         "delivery": delivery, "order": delivery.order, "token": token,
     })
+
+
+@app.post("/api/deliveries/{token}/quantities")
+def update_drop_quantities(token: str, payload: dict = Body(...), db: Session = Depends(db_dependency)):
+    """Driver reports the actual quantity dropped. Updates the order (and
+    invoice) automatically and flags it for the office."""
+    delivery = crud.get_delivery_by_token(db, token)
+    if not delivery:
+        raise HTTPException(status_code=404, detail="Delivery link not found")
+    try:
+        adjustments = crud.adjust_delivered_quantities(
+            db, delivery, payload.get("quantities") or {}, str(payload.get("reason") or ""),
+            delivery.driver_name or "Driver",
+        )
+    except ValueError as exc:
+        db.rollback()
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    order = delivery.order
+    original_total = crud.original_order_total(db, order)
+    return {
+        "ok": True, "changed": bool(adjustments),
+        "extra_inc_vat": str(crud.money(Decimal(str(order.total)) - original_total)),
+        "lines": [{"item_id": i.order_item_id, "quantity": str(i.quantity), "unit": i.unit} for i in order.items],
+    }
 
 
 @app.post("/api/deliveries/{token}/ping")
