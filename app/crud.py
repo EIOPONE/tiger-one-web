@@ -1078,6 +1078,43 @@ def notify_driver_new_job(db: Session, driver_user_id: int, title: str, body: st
         pass  # a notification is a nice-to-have, never something that should break scheduling
 
 
+def notify_office(db: Session, title: str, body: str, url: str = "/") -> None:
+    """Pushes an OS-level notification (Windows toast, bottom-right of the
+    screen, even with the app minimised or closed) to every office user who
+    has turned on desktop notifications. Best-effort like every push: no
+    subscribers / VAPID keys not configured is a silent no-op, dead
+    subscriptions are cleaned up, and it never raises."""
+    if not push_client.is_configured():
+        return
+    try:
+        subs = list(db.scalars(
+            select(models.PushSubscription)
+            .join(models.AppUser, models.AppUser.user_id == models.PushSubscription.driver_user_id)
+            .where(models.AppUser.role != "Driver", models.AppUser.active.is_(True))
+        ))
+        for sub in subs:
+            result = push_client.send_push(sub.endpoint, sub.p256dh, sub.auth, title, body, url)
+            if result.expired:
+                db.delete(sub)
+        db.flush()
+    except Exception:
+        pass
+
+
+def send_test_push(db: Session, user_id: int) -> int:
+    """Sends a test notification to just this user's devices. Returns how
+    many subscriptions it was attempted on (0 = notifications not turned on)."""
+    if not push_client.is_configured():
+        return -1
+    subs = list(db.scalars(select(models.PushSubscription).where(models.PushSubscription.driver_user_id == user_id)))
+    for sub in subs:
+        result = push_client.send_push(sub.endpoint, sub.p256dh, sub.auth, "Tiger One test", "Notifications are working 🎉", "/")
+        if result.expired:
+            db.delete(sub)
+    db.flush()
+    return len(subs)
+
+
 def create_delivery(
     db: Session, order_id: int,
     driver_user_id: int | None = None, driver_name: str = "",
@@ -1533,6 +1570,8 @@ def record_pod(
     delivery.pod_longitude = longitude
     delivery.status = "Delivered"
     db.flush()
+    notify_office(db, f"Delivered — {delivery.order.order_number}",
+                  f"{delivery.order.customer.display_name} · signed by {signed_by}", "/orders")
     return delivery
 
 
@@ -1561,6 +1600,8 @@ def send_message(db: Session, driver_user_id: int, body: str, sender_name: str, 
     db.flush()
     if from_office:
         notify_driver_new_job(db, driver_user_id, f"Message from {sender_name or 'the office'}", text[:140], "/driver/messages")
+    else:
+        notify_office(db, f"💬 {sender_name or 'Driver'}", text[:140], f"/messages?driver={driver_user_id}")
     return msg
 
 
@@ -1782,6 +1823,13 @@ def adjust_delivered_quantities(
             db.add(row)
             adjustments.append(row)
     db.flush()
+    if adjustments:
+        first = adjustments[0]
+        notify_office(
+            db, f"Drop updated — {order.order_number}",
+            f"{order.customer.display_name}: {float(first.old_quantity):g} → {float(first.new_quantity):g} {first.unit}",
+            "/drop-updates",
+        )
     return adjustments
 
 

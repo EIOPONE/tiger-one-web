@@ -33,6 +33,7 @@ self.addEventListener('push', (event) => {
       body: payload.body,
       icon: '/static/icon-192.png',
       badge: '/static/icon-192.png',
+      tag: payload.tag || undefined,
       data: { url: payload.url },
     })
   );
@@ -42,9 +43,14 @@ self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const url = (event.notification.data && event.notification.data.url) || '/driver';
   event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (clients) => {
       for (const client of clients) {
-        if (client.url.includes(url) && 'focus' in client) return client.focus();
+        if ('focus' in client) {
+          await client.focus();
+          // bring the existing window to the right page rather than opening another
+          if (!client.url.includes(url) && 'navigate' in client) { try { await client.navigate(url); } catch (e) {} }
+          return;
+        }
       }
       if (self.clients.openWindow) return self.clients.openWindow(url);
     })

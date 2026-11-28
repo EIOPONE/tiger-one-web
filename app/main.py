@@ -39,6 +39,7 @@ TRACCAR_PASSWORD = os.environ.get("TRACCAR_PASSWORD", "")
 app = FastAPI(title="Tiger One")
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 templates.env.filters["uk_time"] = tz.uk_time_str
+templates.env.globals["vapid_public_key"] = push_client.VAPID_PUBLIC_KEY if push_client.is_configured() else ""
 app.mount("/uploads", StaticFiles(directory=str(UPLOAD_DIR)), name="uploads")
 app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
 
@@ -1968,6 +1969,15 @@ def driver_push_subscribe(request: Request, payload: dict = Body(...), db: Sessi
         return JSONResponse({"error": "Incomplete subscription"}, status_code=400)
     crud.save_push_subscription(db, user.user_id, endpoint, keys["p256dh"], keys["auth"])
     return JSONResponse({"ok": True})
+
+
+@app.post("/api/push/test")
+def push_test(request: Request, db: Session = Depends(db_dependency)):
+    """'Send me a test notification' — for checking desktop notifications work."""
+    user = get_user_or_none(request, db)
+    if not user:
+        return JSONResponse({"error": "Not logged in"}, status_code=401)
+    return {"devices": crud.send_test_push(db, user.user_id)}
 
 
 @app.post("/api/driver/push-unsubscribe")
