@@ -1564,6 +1564,59 @@ def send_message(db: Session, driver_user_id: int, body: str, sender_name: str, 
     return msg
 
 
+def send_broadcast(db: Session, body: str, sender_name: str) -> list[models.Message]:
+    """Office -> every active driver. One copy lands in each driver's own
+    thread so each driver has their own read receipt and can reply privately."""
+    text = (body or "").strip()
+    if not text:
+        raise ValueError("Type a message first")
+    drivers = list_drivers(db)
+    if not drivers:
+        raise ValueError("There are no drivers to send to")
+    sent = []
+    for driver in drivers:
+        msg = send_message(db, driver.user_id, text, sender_name, from_office=True)
+        msg.is_broadcast = True
+        sent.append(msg)
+    db.flush()
+    return sent
+
+
+REACTION_EMOJIS = ["👍", "❤️", "😂", "😮", "🙏", "✅"]
+
+
+def toggle_reaction(db: Session, message_id: int, user_id: int, emoji: str, only_driver_id: int | None = None) -> None:
+    """Same emoji again removes your reaction; a different one replaces it.
+    `only_driver_id` restricts a driver to reacting inside their own thread."""
+    if emoji not in REACTION_EMOJIS:
+        raise ValueError("That reaction isn't available")
+    msg = db.get(models.Message, message_id)
+    if not msg or (only_driver_id is not None and msg.driver_user_id != only_driver_id):
+        raise ValueError("Message not found")
+    existing = db.scalar(select(models.MessageReaction).where(
+        models.MessageReaction.message_id == message_id, models.MessageReaction.reactor_user_id == user_id))
+    if existing and existing.emoji == emoji:
+        db.delete(existing)
+    elif existing:
+        existing.emoji = emoji
+    else:
+        db.add(models.MessageReaction(message_id=message_id, reactor_user_id=user_id, emoji=emoji))
+    db.flush()
+
+
+def reactions_for(db: Session, message_ids: list[int], viewer_id: int) -> dict[int, list[dict]]:
+    """message_id -> [{emoji, count, mine}] in a stable order."""
+    out: dict[int, dict[str, dict]] = {}
+    if not message_ids:
+        return {}
+    for r in db.scalars(select(models.MessageReaction).where(models.MessageReaction.message_id.in_(message_ids))
+                        .order_by(models.MessageReaction.reaction_id)):
+        slot = out.setdefault(r.message_id, {}).setdefault(r.emoji, {"emoji": r.emoji, "count": 0, "mine": False})
+        slot["count"] += 1
+        slot["mine"] = slot["mine"] or r.reactor_user_id == viewer_id
+    return {mid: list(v.values()) for mid, v in out.items()}
+
+
 def get_thread(db: Session, driver_user_id: int, after_id: int = 0, limit: int = 300) -> list[models.Message]:
     rows = list(db.scalars(
         select(models.Message)

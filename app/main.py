@@ -1543,17 +1543,35 @@ def notifications_deliveries_since(request: Request, since: str, db: Session = D
     } for d in deliveries]
 
 
-def _message_json(m: models.Message) -> dict:
-    return {
+def _serialize_messages(db: Session, msgs: list[models.Message], viewer_id: int) -> list[dict]:
+    reactions = crud.reactions_for(db, [m.message_id for m in msgs], viewer_id)
+    return [{
         "id": m.message_id, "from_office": m.from_office, "sender": m.sender_name, "body": m.body,
         "time": tz.uk_time_str(m.created_at, "%a %d %b %H:%M"),
         "order_number": m.order.order_number if m.order else "",
-    }
+        "is_broadcast": bool(m.is_broadcast),
+        "read": m.read_at is not None,
+        "read_time": tz.uk_time_str(m.read_at, "%H:%M") if m.read_at else "",
+        "reactions": reactions.get(m.message_id, []),
+    } for m in msgs]
+
+
+def _thread_states(db: Session, driver_user_id: int, viewer_id: int) -> dict:
+    """Latest read-ticks and reactions for the visible tail of a thread, so
+    an open chat can update messages it already shows."""
+    recent = crud.get_thread(db, driver_user_id, limit=100)
+    return {str(m["id"]): {"read": m["read"], "read_time": m["read_time"], "reactions": m["reactions"]}
+            for m in _serialize_messages(db, recent, viewer_id)}
 
 
 def _driver_or_none(request: Request, db: Session):
     user = get_user_or_none(request, db)
     return user if (user and user.role == "Driver") else None
+
+
+def _office_or_none(request: Request, db: Session):
+    user = get_user_or_none(request, db)
+    return user if (user and user.role != "Driver") else None
 
 
 @app.get("/driver/messages", response_class=HTMLResponse)
@@ -1564,8 +1582,8 @@ def driver_messages_page(request: Request, order: int = 0, db: Session = Depends
     crud.mark_thread_read(db, user.user_id, reader_is_office=False)
     ref = db.get(models.Order, order) if order else None
     return templates.TemplateResponse(request, "driver_messages.html", {
-        "user": user, "messages": [_message_json(m) for m in crud.get_thread(db, user.user_id)],
-        "ref_order": ref,
+        "user": user, "messages": _serialize_messages(db, crud.get_thread(db, user.user_id), user.user_id),
+        "ref_order": ref, "reaction_emojis": crud.REACTION_EMOJIS,
     })
 
 
@@ -1579,18 +1597,31 @@ def driver_send_message(request: Request, payload: dict = Body(...), db: Session
                                 from_office=False, order_id=int(payload.get("order_id") or 0) or None)
     except ValueError as exc:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
-    return {"ok": True, "message": _message_json(msg)}
+    return {"ok": True, "message": _serialize_messages(db, [msg], user.user_id)[0]}
 
 
 @app.get("/api/driver/messages")
 def driver_poll_messages(request: Request, after: int = 0, db: Session = Depends(db_dependency)):
-    """Called by the open chat page: returns anything new and marks it read."""
+    """Called by the open chat page: new messages (marked read) plus the
+    latest ticks/reactions for what's already on screen."""
     user = _driver_or_none(request, db)
     if not user:
-        return JSONResponse({"messages": []}, status_code=401)
+        return JSONResponse({"messages": [], "states": {}}, status_code=401)
     msgs = crud.get_thread(db, user.user_id, after_id=after)
     crud.mark_thread_read(db, user.user_id, reader_is_office=False)
-    return {"messages": [_message_json(m) for m in msgs]}
+    return {"messages": _serialize_messages(db, msgs, user.user_id), "states": _thread_states(db, user.user_id, user.user_id)}
+
+
+@app.post("/api/driver/messages/{message_id}/react")
+def driver_react(message_id: int, request: Request, payload: dict = Body(...), db: Session = Depends(db_dependency)):
+    user = _driver_or_none(request, db)
+    if not user:
+        return JSONResponse({"ok": False, "error": "Please log in again"}, status_code=401)
+    try:
+        crud.toggle_reaction(db, message_id, user.user_id, str(payload.get("emoji") or ""), only_driver_id=user.user_id)
+    except ValueError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    return {"ok": True, "states": _thread_states(db, user.user_id, user.user_id)}
 
 
 @app.get("/api/driver/messages/unread")
@@ -1613,36 +1644,60 @@ def office_messages_page(request: Request, driver: int = 0, db: Session = Depend
     thread = []
     if selected:
         crud.mark_thread_read(db, selected.user_id, reader_is_office=True)
-        thread = [_message_json(m) for m in crud.get_thread(db, selected.user_id)]
-        # recompute so the just-opened thread no longer shows as unread
-        conversations = crud.office_conversations(db)
+        thread = _serialize_messages(db, crud.get_thread(db, selected.user_id), user.user_id)
+        conversations = crud.office_conversations(db)  # so the just-opened thread no longer shows unread
     return templates.TemplateResponse(request, "messages.html", {
         "user": user, "active": "messages", "conversations": conversations,
-        "selected": selected, "messages": thread, "tz": tz,
+        "selected": selected, "messages": thread, "reaction_emojis": crud.REACTION_EMOJIS,
     })
 
 
 @app.post("/api/office/messages")
 def office_send_message(request: Request, payload: dict = Body(...), db: Session = Depends(db_dependency)):
-    user = get_user_or_none(request, db)
-    if not user or user.role == "Driver":
+    user = _office_or_none(request, db)
+    if not user:
         return JSONResponse({"ok": False, "error": "Please log in again"}, status_code=401)
     try:
         msg = crud.send_message(db, int(payload.get("driver_id") or 0), str(payload.get("body") or ""),
                                 user.full_name, from_office=True)
     except ValueError as exc:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
-    return {"ok": True, "message": _message_json(msg)}
+    return {"ok": True, "message": _serialize_messages(db, [msg], user.user_id)[0]}
+
+
+@app.post("/api/office/messages/broadcast")
+def office_broadcast(request: Request, payload: dict = Body(...), db: Session = Depends(db_dependency)):
+    user = _office_or_none(request, db)
+    if not user:
+        return JSONResponse({"ok": False, "error": "Please log in again"}, status_code=401)
+    try:
+        sent = crud.send_broadcast(db, str(payload.get("body") or ""), user.full_name)
+    except ValueError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    return {"ok": True, "sent": len(sent)}
 
 
 @app.get("/api/office/messages")
 def office_poll_messages(request: Request, driver: int, after: int = 0, db: Session = Depends(db_dependency)):
-    user = get_user_or_none(request, db)
-    if not user or user.role == "Driver":
-        return JSONResponse({"messages": []}, status_code=401)
+    user = _office_or_none(request, db)
+    if not user:
+        return JSONResponse({"messages": [], "states": {}}, status_code=401)
     msgs = crud.get_thread(db, driver, after_id=after)
     crud.mark_thread_read(db, driver, reader_is_office=True)
-    return {"messages": [_message_json(m) for m in msgs]}
+    return {"messages": _serialize_messages(db, msgs, user.user_id), "states": _thread_states(db, driver, user.user_id)}
+
+
+@app.post("/api/office/messages/{message_id}/react")
+def office_react(message_id: int, request: Request, payload: dict = Body(...), db: Session = Depends(db_dependency)):
+    user = _office_or_none(request, db)
+    if not user:
+        return JSONResponse({"ok": False, "error": "Please log in again"}, status_code=401)
+    try:
+        crud.toggle_reaction(db, message_id, user.user_id, str(payload.get("emoji") or ""))
+    except ValueError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    msg = db.get(models.Message, message_id)
+    return {"ok": True, "states": _thread_states(db, msg.driver_user_id, user.user_id)}
 
 
 @app.get("/api/notifications/messages")

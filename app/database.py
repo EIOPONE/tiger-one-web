@@ -64,6 +64,7 @@ _LIGHT_MIGRATIONS = [
     "ALTER TABLE time_entries ADD CONSTRAINT ck_time_entry_activity_type "
     "CHECK (activity_type IN ('On Shift','Driving','Yard Work','Break','Other'))",
     "ALTER TABLE customers ADD COLUMN IF NOT EXISTS customer_group VARCHAR NOT NULL DEFAULT ''",
+    "ALTER TABLE messages ADD COLUMN IF NOT EXISTS is_broadcast BOOLEAN NOT NULL DEFAULT FALSE",
 ]
 
 # Seeded once, only if the table is empty — an admin can freely rename or

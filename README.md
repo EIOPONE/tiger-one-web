@@ -450,7 +450,9 @@ Limits: drivers can only change quantities until the delivery is signed off (aft
 
 One conversation per driver, kept permanently in the database. **Office:** *Messages* in the sidebar (red badge + pop-up when a driver writes). **Drivers:** *Messages* tab in the driver app (badge for unread), plus a "Message the office about this job" button on each job, which tags the message "Re: <order number>". Open chats refresh every few seconds; if a driver has turned on job alerts they also get a phone notification when the office writes.
 
-Notes: office-to-driver is one-to-one (no group/broadcast yet); messages are text only; any office user can see and reply to every driver's chat.
+**Message everyone:** the office's *Message everyone* button sends one message to all active drivers (a copy in each driver's chat, tagged "To everyone", so each has their own read receipt and can reply privately). **Ticks:** under your own messages, "Sent" means delivered to the system and "Read" (with the time) means the other side opened it. **Reactions and emoji:** tap any message to react (thumbs up, heart, laugh, wow, thanks, tick); tap the same one again to remove it. The smiley button next to the message box inserts emoji.
+
+Notes: otherwise chats are one-to-one; text only (no photos); any office user can see and reply to every driver's chat; reactions don't trigger phone notifications.
 
 ## Installable driver app (PWA)
 

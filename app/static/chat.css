@@ -1,0 +1,24 @@
+/* Shared by the office and driver chat screens. */
+.msg { display:flex; flex-direction:column; max-width:82%; margin:0 0 10px; }
+.msg.mine { margin-left:auto; align-items:flex-end; }
+.msg.theirs { align-items:flex-start; }
+.bubble { padding:9px 13px; border-radius:16px; font-size:16px; line-height:1.35; white-space:pre-wrap; word-wrap:break-word; cursor:pointer; }
+.msg.mine .bubble { background:#E3783E; color:#fff; border-top-right-radius:4px; }
+.msg.theirs .bubble { background:#fff; border:1px solid #DFE2E4; color:#17191C; border-top-left-radius:4px; }
+.bubble .meta { display:block; font-size:11px; opacity:.75; margin-top:4px; }
+.bubble .tag { display:inline-block; font-size:11px; font-weight:700; background:rgba(0,0,0,.1); border-radius:6px; padding:1px 6px; margin:0 4px 4px 0; }
+.ticks { font-weight:700; margin-left:6px; }
+.ticks.read { opacity:1; }
+.reacts { display:flex; gap:4px; flex-wrap:wrap; margin-top:3px; }
+.reacts:empty { display:none; }
+.chip { all:unset; cursor:pointer; background:#fff; border:1px solid #DFE2E4; border-radius:999px; padding:1px 8px; font-size:14px; line-height:1.5; }
+.chip.mine { background:#FFF0E7; border-color:#E3783E; }
+.reactbar { display:none; gap:2px; background:#fff; border:1px solid #DFE2E4; border-radius:999px; padding:3px 6px; margin-top:4px; box-shadow:0 4px 14px rgba(0,0,0,.12); }
+.reactbar.open { display:flex; }
+.reactbar button { all:unset; cursor:pointer; font-size:22px; padding:2px 6px; border-radius:999px; }
+.reactbar button:hover { background:#F4F5F5; }
+.emoji-panel { display:none; flex-wrap:wrap; gap:2px; background:#fff; border:1px solid #DFE2E4; border-radius:12px; padding:6px; margin-bottom:8px; max-width:100%; }
+.emoji-panel.open { display:flex; }
+.emoji-panel button { all:unset; cursor:pointer; font-size:24px; padding:3px 5px; border-radius:8px; }
+.emoji-panel button:hover { background:#F4F5F5; }
+.emoji-toggle { all:unset; cursor:pointer; font-size:24px; padding:0 8px; align-self:center; }

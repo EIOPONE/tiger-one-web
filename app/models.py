@@ -422,11 +422,27 @@ class Message(Base):
     sender_name = Column(String, nullable=False, default="")
     from_office = Column(Boolean, nullable=False, default=False)
     body = Column(String, nullable=False)
+    is_broadcast = Column(Boolean, nullable=False, default=False)  # sent to every driver (one copy per driver thread)
     order_id = Column(Integer, ForeignKey("orders.order_id", ondelete="SET NULL"), nullable=True)  # optional "re: job"
     created_at = Column(DateTime, nullable=False, server_default=func.now())
     read_at = Column(DateTime, nullable=True)
 
     order = relationship("Order")
+    reactions = relationship("MessageReaction", cascade="all, delete-orphan", backref="message")
+
+
+class MessageReaction(Base):
+    """A quick emoji reaction (thumbs up etc.) — one per person per message;
+    tapping the same emoji again removes it, a different one replaces it."""
+    __tablename__ = "message_reactions"
+
+    reaction_id = Column(Integer, primary_key=True)
+    message_id = Column(Integer, ForeignKey("messages.message_id", ondelete="CASCADE"), nullable=False, index=True)
+    reactor_user_id = Column(Integer, ForeignKey("app_users.user_id", ondelete="CASCADE"), nullable=False)
+    emoji = Column(String, nullable=False)
+    created_at = Column(DateTime, nullable=False, server_default=func.now())
+
+    __table_args__ = (UniqueConstraint("message_id", "reactor_user_id", name="uq_reaction_message_user"),)
 
 
 class LocationPing(Base):
