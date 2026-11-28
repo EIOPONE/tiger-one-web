@@ -114,6 +114,7 @@
       <button id="notif-enable" type="button" style="display:none;width:100%;background:#2A2D31;color:#fff;border:1px solid #454850;border-radius:8px;padding:9px 10px;font-size:13px;font-weight:600;cursor:pointer;">🔔 Turn on desktop notifications</button>
       <div id="notif-status" style="display:none;"></div>
       <a id="notif-test" href="#" style="display:none;color:#E3783E;font-weight:600;">Send a test notification</a>
+      <a id="sound-toggle" href="#" style="display:block;margin-top:6px;color:#9aa0a8;font-weight:600;"></a>
     </div>
     {% endif %}
     <div class="sidebar-section">Workspace</div>
@@ -180,13 +181,55 @@
       const stack = document.getElementById('toast-stack');
       let since = new Date().toISOString();  // only notify about drops completed after this page loaded
 
-      function showToast(text, icon) {
-        const el = document.createElement('div');
-        el.style.cssText = 'background:#17191C;color:#fff;border-radius:10px;padding:14px 16px;box-shadow:0 8px 24px rgba(0,0,0,.25);display:flex;align-items:center;gap:12px;font-size:14px;max-width:320px;animation:toast-in .2s ease-out;';
-        el.innerHTML = `<span style="flex:1;">${icon || '✅'} ${text}</span><button style="background:none;border:0;color:#9aa0a8;font-size:16px;cursor:pointer;line-height:1;">✕</button>`;
-        el.querySelector('button').onclick = () => el.remove();
-        stack.appendChild(el);
-        setTimeout(() => el.remove(), 15000);  // auto-clear after 15s if not dismissed
+      const baseTitle = document.title.replace(/^\(\d+\)\s*/, '');
+      const counts = { messages: 0, drops: 0 };
+      function updateAttention() {
+        const total = counts.messages + counts.drops;
+        document.title = (total ? `(${total}) ` : '') + baseTitle;
+        try {  // red dot/number on the installed app's taskbar icon (Windows/Mac/Android)
+          if (navigator.setAppBadge) { total ? navigator.setAppBadge(total) : navigator.clearAppBadge(); }
+        } catch (e) {}
+      }
+
+      // soft two-note chime; silently does nothing if the browser blocks audio or sound is muted
+      function chime() {
+        try {
+          if (localStorage.getItem('tigerSound') === 'off') return;
+          const ctx = new (window.AudioContext || window.webkitAudioContext)();
+          const t = ctx.currentTime;
+          [[880, 0], [1175, 0.14]].forEach(([f, d]) => {
+            const o = ctx.createOscillator(), g = ctx.createGain();
+            o.type = 'sine'; o.frequency.value = f; o.connect(g); g.connect(ctx.destination);
+            g.gain.setValueAtTime(0.0001, t + d); g.gain.exponentialRampToValueAtTime(0.15, t + d + 0.02);
+            g.gain.exponentialRampToValueAtTime(0.0001, t + d + 0.3);
+            o.start(t + d); o.stop(t + d + 0.32);
+          });
+        } catch (e) {}
+      }
+
+      // opts: { href, key, sticky, sound }.  Text is set with textContent (never HTML) —
+      // message bodies come from drivers, so they must never be treated as markup.
+      function showToast(text, icon, opts) {
+        opts = opts || {};
+        let el = opts.key ? stack.querySelector(`[data-key="${opts.key}"]`) : null;
+        const fresh = !el;
+        if (fresh) {
+          el = document.createElement('div');
+          if (opts.key) el.dataset.key = opts.key;
+          el.style.cssText = 'background:#17191C;color:#fff;border-radius:10px;padding:14px 16px;box-shadow:0 8px 24px rgba(0,0,0,.25);display:flex;align-items:center;gap:12px;font-size:14px;max-width:340px;animation:toast-in .2s ease-out;' + (opts.href ? 'cursor:pointer;' : '');
+          const span = document.createElement('span'); span.style.flex = '1'; el.appendChild(span);
+          const x = document.createElement('button');
+          x.textContent = '✕'; x.style.cssText = 'background:none;border:0;color:#9aa0a8;font-size:16px;cursor:pointer;line-height:1;';
+          x.onclick = (e) => { e.stopPropagation(); el.remove(); };
+          el.appendChild(x);
+          if (opts.href) el.onclick = () => { location.href = opts.href; };
+          stack.appendChild(el);
+          while (stack.children.length > 5) stack.firstChild.remove();
+        }
+        el.firstChild.textContent = `${icon || '✅'} ${text}`;
+        clearTimeout(el._t);
+        if (!opts.sticky) el._t = setTimeout(() => el.remove(), 15000);  // normal toasts clear after 15s
+        if (opts.sound) chime();
       }
 
       async function poll() {
@@ -194,7 +237,7 @@
           const res = await fetch(`/api/notifications/deliveries-since?since=${encodeURIComponent(since)}`);
           if (res.ok) {
             const deliveries = await res.json();
-            deliveries.forEach(d => showToast(`${d.order_number} delivered — ${d.driver_name} for ${d.customer_name}`));
+            deliveries.forEach(d => showToast(`${d.order_number} delivered — ${d.driver_name} for ${d.customer_name}`, '✅', { href: '/orders' }));
             if (deliveries.length) since = deliveries[deliveries.length - 1].signed_at;
           }
         } catch (e) { /* quietly retry next cycle */ }
@@ -210,10 +253,11 @@
           const data = await res.json();
           const badge = document.getElementById('drop-badge');
           if (badge) { badge.textContent = data.open; badge.style.display = data.open ? 'inline-block' : 'none'; }
+          counts.drops = data.open; updateAttention();
           data.new.forEach(a => {
             const d = parseFloat(a.difference);
             const money = d > 0 ? `take £${d.toFixed(2)} extra` : d < 0 ? `credit £${Math.abs(d).toFixed(2)}` : 'check invoice';
-            showToast(`${a.order_number} drop updated ${parseFloat(a.old)} → ${parseFloat(a.new)} ${a.unit} — ${money}`);
+            showToast(`${a.order_number} drop updated ${parseFloat(a.old)} → ${parseFloat(a.new)} ${a.unit} — ${money}`, '📝', { href: '/drop-updates', sticky: true, sound: true });
             adjSince = a.created_at;
           });
         } catch (e) { /* retry next cycle */ }
@@ -272,6 +316,11 @@
         refreshNotifUi();
       }
 
+      const sndLink = document.getElementById('sound-toggle');
+      function showSound() { if (sndLink) sndLink.textContent = (localStorage.getItem('tigerSound') === 'off') ? '🔇 Alert sound: off' : '🔊 Alert sound: on'; }
+      if (sndLink) sndLink.onclick = (e) => { e.preventDefault(); try { localStorage.setItem('tigerSound', localStorage.getItem('tigerSound') === 'off' ? 'on' : 'off'); } catch (x) {} showSound(); chime(); };
+      try { showSound(); } catch (e) {}
+
       // Driver messages -> sidebar badge + toast
       let msgAfter = -1;
       async function pollMessages() {
@@ -281,7 +330,22 @@
           const data = await res.json();
           const b = document.getElementById('msg-badge-office');
           if (b) { b.textContent = data.unread; b.style.display = data.unread ? 'inline-block' : 'none'; }
-          if (location.pathname !== '/messages') data.new.forEach(m => showToast(`${m.driver}: ${m.body}`, '💬'));
+          counts.messages = data.unread; updateAttention();
+          // keep the Messages page's conversation list live (unread chips + preview)
+          document.querySelectorAll('.conv a[data-driver]').forEach(a => {
+            const n = (data.per_driver || {})[a.dataset.driver] || 0;
+            let chip = a.querySelector('.unr');
+            if (n && !chip) { chip = document.createElement('span'); chip.className = 'unr'; a.appendChild(chip); }
+            if (chip) { if (n) chip.textContent = n; else chip.remove(); }
+          });
+          let sounded = false;
+          data.new.forEach(m => {
+            const open = String(window.openChatDriverId || '') === String(m.driver_id);
+            if (open) return;  // that chat is on screen and shows it live
+            showToast(`${m.driver}: ${m.body}`, '💬', { href: `/messages?driver=${m.driver_id}`, key: 'chat' + m.driver_id, sticky: true, sound: !sounded });
+            sounded = true;
+            const pv = document.querySelector(`.conv a[data-driver="${m.driver_id}"] .pv`); if (pv) pv.textContent = m.body;
+          });
           msgAfter = data.last_id;
         } catch (e) { /* retry next cycle */ }
       }

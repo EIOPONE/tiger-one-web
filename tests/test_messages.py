@@ -98,3 +98,14 @@ def test_reactions_toggle_replace_and_restrictions(db):
         crud.toggle_reaction(db, msg.message_id, d.user_id, "💩")                         # not in the allowed set
     with pytest.raises(ValueError):                                                       # other driver's thread
         crud.toggle_reaction(db, msg.message_id, other.user_id, "👍", only_driver_id=other.user_id)
+
+
+def test_unread_by_driver_counts_only_driver_messages(db):
+    a, b = _driver(db, "A One", "a"), _driver(db, "B Two", "b")
+    crud.send_message(db, a.user_id, "one", "A One", False)
+    crud.send_message(db, a.user_id, "two", "A One", False)
+    crud.send_message(db, b.user_id, "three", "B Two", False)
+    crud.send_message(db, b.user_id, "from office", "Dan", True)
+    assert crud.unread_by_driver(db) == {a.user_id: 2, b.user_id: 1}
+    crud.mark_thread_read(db, a.user_id, reader_is_office=True)
+    assert crud.unread_by_driver(db) == {b.user_id: 1}

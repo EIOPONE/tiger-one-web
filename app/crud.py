@@ -1692,6 +1692,15 @@ def unread_for_office(db: Session) -> int:
         models.Message.from_office.is_(False), models.Message.read_at.is_(None))) or 0
 
 
+def unread_by_driver(db: Session) -> dict[int, int]:
+    rows = db.execute(
+        select(models.Message.driver_user_id, func.count()).where(
+            models.Message.from_office.is_(False), models.Message.read_at.is_(None)
+        ).group_by(models.Message.driver_user_id)
+    ).all()
+    return {driver_id: count for driver_id, count in rows}
+
+
 def office_conversations(db: Session) -> list[dict]:
     """Every active driver with their latest message and unread count —
     drivers with unread messages first, then most recent chat, then name."""

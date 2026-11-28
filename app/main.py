@@ -1711,9 +1711,11 @@ def notifications_messages(request: Request, after: int = -1, db: Session = Depe
     latest = crud.latest_message_id(db)
     new = []
     if after >= 0:
-        new = [{"id": m.message_id, "driver": m.sender_name, "body": m.body[:120]}
+        new = [{"id": m.message_id, "driver_id": m.driver_user_id, "driver": m.sender_name, "body": m.body[:120]}
                for m in crud.driver_messages_after(db, after)]
-    return {"unread": crud.unread_for_office(db), "last_id": latest, "new": new}
+    per_driver = crud.unread_by_driver(db)
+    return {"unread": sum(per_driver.values()), "per_driver": {str(k): v for k, v in per_driver.items()},
+            "last_id": latest, "new": new}
 
 
 # --- drop updates (driver changed the delivered quantity) ----------------------------------

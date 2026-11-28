@@ -28,7 +28,7 @@
   </div>
   <div class="card conv" style="padding:0;">
     {% for c in conversations %}
-    <a href="/messages?driver={{ c.driver.user_id }}" class="{{ 'sel' if selected and selected.user_id == c.driver.user_id }}">
+    <a href="/messages?driver={{ c.driver.user_id }}" data-driver="{{ c.driver.user_id }}" class="{{ 'sel' if selected and selected.user_id == c.driver.user_id }}">
       <div><div class="nm">{{ c.driver.full_name }}</div><div class="pv">{{ c.last.body if c.last else 'No messages yet' }}</div></div>
       {% if c.unread %}<span class="unr">{{ c.unread }}</span>{% endif %}
     </a>
@@ -55,6 +55,7 @@
   </div>
 </div>
 <script>
+  window.openChatDriverId = {{ selected.user_id if selected else 'null' }};
   const bcOpen = document.getElementById('bc-open'), bcBox = document.getElementById('bc-box');
   bcOpen.onclick = () => { bcBox.style.display = bcBox.style.display === 'none' ? 'block' : 'none'; };
   document.getElementById('bc-send').onclick = async () => {

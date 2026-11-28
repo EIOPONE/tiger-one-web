@@ -458,6 +458,8 @@ Notes: otherwise chats are one-to-one; text only (no photos); any office user ca
 
 Each office user (on each PC) clicks **Turn on desktop notifications** at the top of the sidebar once and allows the browser prompt. After that Tiger One sends real Windows/Mac pop-ups (bottom-right of the screen), even with the app minimised or closed, when: a driver sends a message, a driver changes a delivered quantity (Drop Updates), or a delivery is signed off. Clicking a pop-up brings the app to the right page. A **Send a test notification** link appears once it's on.
 
+**Inside the app too:** the sidebar shows unread counts on Messages and Drop Updates; the window title shows the total, e.g. "(3) Orders — Tiger One", and the installed app's taskbar icon gets the number badge. A pop-up also appears in the app (click it to open that chat or page; message pop-ups stay until dismissed) with a soft chime - switch the sound off with *Alert sound* at the top of the sidebar. On the Messages page, other drivers' unread counts update live.
+
 Needs the same VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY / VAPID_CLAIM_EMAIL variables as the driver job alerts (see Push notifications above). The in-app pop-ups and badges still work as before. If pop-ups never appear: check Windows Focus assist / Do not disturb, and that Chrome or Edge notifications are allowed for tigerone.app.
 
 ## Installable driver app (PWA)
