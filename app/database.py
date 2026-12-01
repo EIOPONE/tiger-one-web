@@ -36,6 +36,9 @@ SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False
 # replacing with Alembic once real customer data is on there and schema
 # changes need to be safer/reversible than "add a nullable column".
 _LIGHT_MIGRATIONS = [
+    "ALTER TABLE extra_work ADD COLUMN IF NOT EXISTS product_id INTEGER REFERENCES products(product_id) ON DELETE SET NULL",
+    "ALTER TABLE extra_work ADD COLUMN IF NOT EXISTS acknowledged_at TIMESTAMP",
+    "ALTER TABLE extra_work ADD COLUMN IF NOT EXISTS acknowledged_by VARCHAR NOT NULL DEFAULT ''",
     "ALTER TABLE order_adjustments ADD COLUMN IF NOT EXISTS customer_accepted_at TIMESTAMP",
     "ALTER TABLE order_adjustments ADD COLUMN IF NOT EXISTS customer_accepted_by VARCHAR NOT NULL DEFAULT ''",
     "ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS start_minutes INTEGER",
