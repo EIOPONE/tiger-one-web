@@ -113,26 +113,39 @@
 
     {% if delivery.status not in ('Delivered', 'Cancelled') %}
     <div class="card" id="extra-card">
-      <h2>Extra work (not priced or agreed)</h2>
-      <p style="margin:0;color:var(--muted);font-size:14px;">Anything done or supplied that wasn't on the order. The customer has to accept it before they can sign off.</p>
+      <h2>Extras</h2>
+      <p style="margin:0;color:var(--muted);font-size:14px;">Anything done or supplied that wasn't on the order — tap it, set the amount, then Add. The customer acknowledges every extra before signing. Office sets the price.</p>
       <div id="extra-list"></div>
-      <label for="extra-desc">What was it?</label>
-      <input type="text" id="extra-desc" maxlength="300" placeholder="e.g. extra pump hour, wait time, wash-out">
-      <div style="display:flex;gap:8px;">
-        <div style="flex:1;"><label for="extra-qty">Qty (optional)</label><input type="number" id="extra-qty" inputmode="decimal" step="0.25" min="0"></div>
-        <div style="flex:1;"><label for="extra-unit">Unit</label><input type="text" id="extra-unit" maxlength="20" placeholder="hrs, m³..."></div>
-        <div style="flex:1;"><label for="extra-amt">Price £ ex VAT (if agreed)</label><input type="number" id="extra-amt" inputmode="decimal" step="0.01" min="0"></div>
+      <div id="extra-tiles" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0;">
+        {% for o in extra_options %}<button type="button" class="tile" data-id="{{ o.product_id }}" data-name="{{ o.name }}" data-unit="{{ o.sell_unit }}">{{ o.name }}<small>{{ o.sell_unit }}</small></button>{% endfor %}
+        <button type="button" class="tile" data-id="" data-name="" data-unit="">✏️ Other<small>describe it</small></button>
       </div>
-      <button type="button" id="extra-add">Add extra work</button>
+      <div id="extra-pick" style="display:none;border:2px solid var(--orange);border-radius:14px;padding:14px;">
+        <div style="font-size:18px;font-weight:800;" id="pick-name"></div>
+        <input type="text" id="extra-desc" maxlength="300" placeholder="What was it?" style="display:none;margin-top:8px;">
+        <div style="display:flex;align-items:center;justify-content:center;gap:14px;margin:14px 0;">
+          <button type="button" class="step" id="qty-minus">−</button>
+          <div style="text-align:center;min-width:110px;"><span id="pick-qty" style="font-size:38px;font-weight:800;">1</span><div id="pick-unit" style="color:var(--muted);"></div></div>
+          <button type="button" class="step" id="qty-plus">+</button>
+        </div>
+        <div style="display:flex;gap:10px;"><button type="button" class="secondary" id="pick-cancel">Cancel</button><button type="button" id="extra-add">Add</button></div>
+      </div>
       <div class="msg-err" id="extra-err"></div>
     </div>
+    <style>
+      .tile { min-height:64px; padding:10px 8px; font-size:16px; font-weight:800; border-radius:14px; border:2px solid var(--line); background:#fff; color:var(--ink); line-height:1.2; }
+      .tile small { display:block; font-weight:600; color:var(--muted); font-size:12px; }
+      .tile:active { background:#FFF0E7; border-color:var(--orange); }
+      .step { width:72px; height:72px; border-radius:50%; font-size:40px; font-weight:800; border:2px solid var(--line); background:#fff; color:var(--ink); padding:0; }
+      .step:active { background:#FFF0E7; }
+    </style>
     {% endif %}
 
     {% if delivery.status != 'Delivered' %}
     <form id="pod-form" class="card">
       <h2>Confirm delivery (POD)</h2>
       <div id="extra-accept" style="display:none;background:#FFF0E7;border:1px solid #F3C6A6;border-radius:12px;padding:12px;margin-bottom:12px;">
-        <strong>Extra work to be accepted</strong>
+        <strong>Extras to be acknowledged</strong>
         <ul id="extra-accept-list" style="margin:8px 0 10px 18px;padding:0;"></ul>
         <label style="display:flex;gap:10px;align-items:flex-start;font-weight:700;font-size:14px;">
           <input type="checkbox" id="extra-ok" style="width:24px;height:24px;flex:none;">
@@ -221,58 +234,71 @@
               if (el) el.textContent = parseFloat(l.quantity);
             });
             const text = data.changed ? 'Thanks — the office has been told about the new quantity.' : 'No change — quantity matches the order.';
-            ok.textContent = text; ok.style.display = 'block';
+            ok.textContent = text; ok.style.display = 'block'; refreshExtras();
           }
         } catch (e) { err.textContent = 'No connection — try again.'; err.style.display = 'block'; }
         qtySave.disabled = false;
       });
     }
 
-    // --- extra work ---
+    // --- extras ---
+    let extras = {{ extras_json | safe }}, drops = {{ extra_drops_json | safe }};
     const extraList = document.getElementById('extra-list');
-    let extras = [];
-    const initialExtras = {{ extras_json | safe }};
-    function esc(t) { const d = document.createElement('div'); d.textContent = t; return d.innerHTML; }
+    let pick = null;
+    function label(e) { return e.description + (e.quantity ? ' × ' + e.quantity + (e.unit ? ' ' + e.unit : '') : ''); }
     function renderExtras() {
       const pending = extras.filter(e => !e.accepted);
       if (extraList) {
         extraList.innerHTML = '';
         pending.forEach(e => {
           const row = document.createElement('div');
-          row.style.cssText = 'display:flex;justify-content:space-between;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line);';
-          const txt = document.createElement('span');
-          txt.textContent = e.description + (e.quantity ? ' (' + e.quantity + ' ' + e.unit + ')' : '') + (e.amount ? ' — £' + e.amount + ' ex VAT' : '');
+          row.style.cssText = 'display:flex;justify-content:space-between;gap:8px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line);font-weight:700;';
+          const txt = document.createElement('span'); txt.textContent = label(e);
           const del = document.createElement('button');
-          del.type = 'button'; del.className = 'secondary'; del.style.width = 'auto'; del.textContent = 'Remove';
-          del.onclick = async () => {
-            const r = await fetch('/api/deliveries/' + token + '/extras/' + e.id, { method: 'DELETE' });
-            const d = await r.json().catch(() => ({})); if (d.ok) { extras = d.extras; renderExtras(); }
-          };
+          del.type = 'button'; del.className = 'secondary'; del.style.cssText = 'width:auto;padding:10px 14px;'; del.textContent = 'Remove';
+          del.onclick = async () => { const r = await fetch('/api/deliveries/' + token + '/extras/' + e.id, { method: 'DELETE' }); const d = await r.json().catch(() => ({})); if (d.ok) { extras = d.extras; drops = d.drops; renderExtras(); } };
           row.append(txt, del); extraList.append(row);
         });
       }
       const box = document.getElementById('extra-accept');
       if (box) {
-        box.style.display = pending.length ? 'block' : 'none';
+        const any = pending.length || drops.length;
+        box.style.display = any ? 'block' : 'none';
         const ul = document.getElementById('extra-accept-list'); ul.innerHTML = '';
-        pending.forEach(e => { const li = document.createElement('li'); li.textContent = e.description + (e.quantity ? ' (' + e.quantity + ' ' + e.unit + ')' : '') + (e.amount ? ' — £' + e.amount + ' ex VAT' : ' — price to be confirmed by Tiger Concrete'); ul.append(li); });
-        if (!pending.length) document.getElementById('extra-ok').checked = false;
+        drops.forEach(d => { const li = document.createElement('li'); li.textContent = 'Extra delivered: ' + d.extra + ' ' + d.unit + ' ' + d.description; ul.append(li); });
+        pending.forEach(e => { const li = document.createElement('li'); li.textContent = label(e); ul.append(li); });
+        if (!any) document.getElementById('extra-ok').checked = false;
       }
     }
-    extras = initialExtras; renderExtras();
-    const extraAdd = document.getElementById('extra-add');
-    if (extraAdd) extraAdd.addEventListener('click', async () => {
-      const err = document.getElementById('extra-err'); err.style.display = 'none';
-      const body = { description: document.getElementById('extra-desc').value, quantity: document.getElementById('extra-qty').value,
-                     unit: document.getElementById('extra-unit').value, amount: document.getElementById('extra-amt').value };
-      try {
-        const r = await fetch('/api/deliveries/' + token + '/extras', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-        const d = await r.json().catch(() => ({}));
-        if (!d.ok) { err.textContent = d.error || 'Could not add that'; err.style.display = 'block'; return; }
-        extras = d.extras; renderExtras();
-        ['extra-desc', 'extra-qty', 'extra-unit', 'extra-amt'].forEach(i => document.getElementById(i).value = '');
-      } catch (e) { err.textContent = 'No connection — try again.'; err.style.display = 'block'; }
-    });
+    async function refreshExtras() { try { const r = await fetch('/api/deliveries/' + token + '/extras-state'); const d = await r.json(); if (d.ok) { extras = d.extras; drops = d.drops; renderExtras(); } } catch (e) {} }
+    renderExtras();
+    const pickBox = document.getElementById('extra-pick');
+    const qtyEl = document.getElementById('pick-qty');
+    function setQty(v) { v = Math.max(0.25, Math.min(1000, v)); qtyEl.textContent = String(+v.toFixed(2)); }
+    document.querySelectorAll('#extra-tiles .tile').forEach(t => t.addEventListener('click', () => {
+      pick = { id: t.dataset.id, name: t.dataset.name, unit: t.dataset.unit };
+      document.getElementById('pick-name').textContent = pick.name || 'Other extra';
+      document.getElementById('pick-unit').textContent = pick.unit;
+      const free = document.getElementById('extra-desc'); free.style.display = pick.id ? 'none' : 'block'; free.value = '';
+      setQty(1); pickBox.style.display = 'block'; pickBox.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }));
+    const stepSize = () => (pick && (pick.unit === 'm³' || pick.unit === 'hr' || pick.unit === 'hrs')) ? 0.5 : 1;
+    if (pickBox) {
+      document.getElementById('qty-plus').onclick = () => setQty(parseFloat(qtyEl.textContent) + stepSize());
+      document.getElementById('qty-minus').onclick = () => setQty(parseFloat(qtyEl.textContent) - stepSize());
+      document.getElementById('pick-cancel').onclick = () => { pickBox.style.display = 'none'; pick = null; };
+      document.getElementById('extra-add').addEventListener('click', async () => {
+        if (!pick) return;
+        const err = document.getElementById('extra-err'); err.style.display = 'none';
+        const body = { product_id: pick.id, description: document.getElementById('extra-desc').value, quantity: qtyEl.textContent, unit: pick.unit };
+        try {
+          const r = await fetch('/api/deliveries/' + token + '/extras', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+          const d = await r.json().catch(() => ({}));
+          if (!d.ok) { err.textContent = d.error || 'Could not add that'; err.style.display = 'block'; return; }
+          extras = d.extras; drops = d.drops; renderExtras(); pickBox.style.display = 'none'; pick = null;
+        } catch (e) { err.textContent = 'No connection — try again.'; err.style.display = 'block'; }
+      });
+    }
 
     // --- POD submit ---
     const podForm = document.getElementById('pod-form');
@@ -281,9 +307,9 @@
         e.preventDefault();
         const signedBy = document.getElementById('signed_by').value.trim();
         if (!signedBy) return;
-        const needsAccept = extras.some(x => !x.accepted);
+        const needsAccept = extras.some(x => !x.accepted) || drops.length > 0;
         if (needsAccept && !document.getElementById('extra-ok').checked) {
-          alert('The customer needs to tick to accept the extra work before signing.'); return;
+          alert('The customer needs to tick to acknowledge the extras before signing.'); return;
         }
         const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
         const fd = new FormData();

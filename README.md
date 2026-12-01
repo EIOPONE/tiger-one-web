@@ -447,9 +447,11 @@ Each office user connects their own Google account once; Home then shows their G
 4. In Render add `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, redeploy. (Optional: `GOOGLE_REDIRECT_URI` if the address differs.)
 5. Home -> **Connect Google Calendar**.
 
-## Extra work (customer accepts before signing)
+## Extras (customer acknowledges before signing)
 
-On the driver's job page, **Extra work (not priced or agreed)** lets the driver add anything outside the order (description, optional qty/unit, optional agreed price ex VAT). When extras exist, the sign-off form shows them with a tick box: the customer must accept them, with the terms wording (Terms and Conditions + immediate payment) before they can sign. The server refuses a sign-off with unaccepted extras. Accepted extras appear on the signed POD PDF, trigger an office notification and show on *Drop Updates* under "Extra work accepted by the customer" until someone ticks Done. The exact wording is `EXTRA_WORK_TERMS` in `app/crud.py` - replace it with your solicitor-approved T&Cs text; the wording shown at signing is stored with each extra.
+On the driver's job page, **Extras** shows big tap tiles from *Products & Services* (plus "Other" for free text). Tap one, set the amount with the large +/- buttons, tap Add. No prices are shown on the tablet: catalogue items are priced automatically from the office price list (quantity x default price); "Other" is priced by the office.
+
+At sign-off the customer must tick to acknowledge ALL extras - the extra work added here AND any extra concrete the driver reported delivering (drop quantity above the order) - with the terms wording (Terms and Conditions + immediate payment). The server refuses a sign-off with unacknowledged extras. Accepted extras show on the signed POD PDF (no prices), notify the office and appear on *Drop Updates* with their price until someone ticks Done. The wording is `EXTRA_WORK_TERMS` in `app/crud.py` - replace it with your real T&Cs text; the wording shown is stored with each extra.
 
 ## Driver app: Tomorrow, and timetable Week/Month
 

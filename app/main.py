@@ -2230,6 +2230,8 @@ def driver_page(token: str, request: Request, db: Session = Depends(db_dependenc
     return templates.TemplateResponse(request, "delivery.html", {
         "delivery": delivery, "order": delivery.order, "token": token,
         "extras_json": json.dumps([_extra_json(e) for e in delivery.extras]).replace("<", "\\u003c"), "extra_terms": crud.EXTRA_WORK_TERMS,
+        "extra_options": crud.extra_work_options(db), "extra_drops": crud.pending_extra_deliveries(db, delivery),
+        "extra_drops_json": json.dumps([{"description": d["description"], "unit": d["unit"], "extra": f"{float(d['extra']):g}"} for d in crud.pending_extra_deliveries(db, delivery)]).replace("<", "\\u003c"),
     })
 
 
@@ -2263,11 +2265,11 @@ def add_extra(token: str, payload: dict = Body(...), db: Session = Depends(db_de
         raise HTTPException(status_code=404, detail="Delivery link not found")
     try:
         crud.add_extra_work(db, delivery, str(payload.get("description") or ""), payload.get("quantity"),
-                            str(payload.get("unit") or ""), payload.get("amount"), delivery.driver_name or "Driver")
+                            str(payload.get("unit") or ""), payload.get("product_id"), delivery.driver_name or "Driver")
     except ValueError as exc:
         db.rollback()
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
-    return {"ok": True, "extras": [_extra_json(e) for e in delivery.extras]}
+    return _extras_state(db, delivery)
 
 
 @app.delete("/api/deliveries/{token}/extras/{extra_id}")
@@ -2280,13 +2282,27 @@ def remove_extra(token: str, extra_id: int, db: Session = Depends(db_dependency)
     except ValueError as exc:
         db.rollback()
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
-    return {"ok": True, "extras": [_extra_json(e) for e in delivery.extras]}
+    return _extras_state(db, delivery)
+
+
+@app.get("/api/deliveries/{token}/extras-state")
+def extras_state(token: str, db: Session = Depends(db_dependency)):
+    delivery = crud.get_delivery_by_token(db, token)
+    if not delivery:
+        raise HTTPException(status_code=404, detail="Delivery link not found")
+    return _extras_state(db, delivery)
+
+
+def _extras_state(db, delivery) -> dict:
+    return {"ok": True, "extras": [_extra_json(e) for e in delivery.extras],
+            "drops": [{"description": d["description"], "unit": d["unit"], "extra": f"{float(d['extra']):g}"}
+                      for d in crud.pending_extra_deliveries(db, delivery)]}
 
 
 def _extra_json(e) -> dict:
     return {"id": e.extra_id, "description": e.description,
             "quantity": (f"{float(e.quantity):g}" if e.quantity is not None else ""), "unit": e.unit,
-            "amount": (f"{float(e.amount):.2f}" if e.amount is not None else ""), "accepted": bool(e.accepted_at)}
+            "accepted": bool(e.accepted_at)}
 
 
 @app.post("/drop-updates/extra/{extra_id}/acknowledge")
@@ -2319,7 +2335,7 @@ def submit_pod(
     delivery = crud.get_delivery_by_token(db, token)
     if not delivery:
         raise HTTPException(status_code=404, detail="Delivery link not found")
-    if crud.pending_extra_work(delivery) and accept_extras != "yes":
+    if (crud.pending_extra_work(delivery) or crud.pending_extra_deliveries(db, delivery)) and accept_extras != "yes":
         return JSONResponse({"ok": False, "error": "The customer must accept the extra work before signing"}, status_code=400)
 
     sig_name = f"{uuid.uuid4().hex}.png"

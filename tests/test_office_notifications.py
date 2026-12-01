@@ -41,7 +41,7 @@ def test_drop_update_and_delivery_notify_office(db, monkeypatch):
     order, delivery = _setup(db)
     crud.adjust_delivered_quantities(db, delivery, {order.items[0].order_item_id: "9"}, "", "Sam")
     assert sent[-1][1].startswith("Drop updated") and "7 → 9" in sent[-1][2] and sent[-1][3] == "/drop-updates"
-    crud.record_pod(db, delivery, "Foreman", "sig.png", "", None, None)
+    crud.record_pod(db, delivery, "Foreman", "sig.png", "", None, None, accepted_extras=True)
     assert sent[-1][1].startswith("Delivered") and "Foreman" in sent[-1][2]
 
 

@@ -1599,42 +1599,75 @@ def record_ping(db: Session, delivery: models.Delivery, latitude: float, longitu
 
 
 EXTRA_WORK_TERMS = (
-    "I confirm the extra work/materials listed above were not priced or agreed in advance, that I accept them, "
-    "and that I agree to Tiger Concrete Ltd's Terms and Conditions. By signing I agree to make immediate "
-    "payment for the extra work."
+    "I acknowledge the extra work and/or extra material listed above, which was not on the original order, "
+    "and accept it. I agree to Tiger Concrete Ltd's Terms and Conditions, and by signing I agree to make "
+    "immediate payment for the extras, priced by Tiger Concrete Ltd."
 )
 
 
 def add_extra_work(db: Session, delivery: models.Delivery, description: str, quantity, unit: str,
-                   amount, added_by: str) -> models.ExtraWork:
+                   product_id, added_by: str) -> models.ExtraWork:
+    """Driver records extra work. Either a catalogue item (priced from the office price list,
+    quantity x default price, never shown to the driver) or free text 'Other' (office prices it)."""
     if delivery.status in ("Delivered", "Cancelled"):
         raise ValueError("This delivery is already closed")
+    qty = None
+    if quantity not in (None, ""):
+        try:
+            qty = Decimal(str(quantity))
+        except Exception:
+            raise ValueError("Quantity must be a number")
+        if qty <= 0 or qty > 100000:
+            raise ValueError("Quantity is out of range")
+    amount = None
+    product = db.get(models.Product, int(product_id)) if product_id not in (None, "", 0, "0") else None
+    if product_id not in (None, "", 0, "0") and (not product or not product.active):
+        raise ValueError("That item isn't available")
+    if product:
+        description = product.name
+        unit = product.sell_unit
+        if qty is None:
+            qty = Decimal(1)
+        amount = (qty * product.default_unit_price).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     description = (description or "").strip()
     if not description:
-        raise ValueError("Describe the extra work")
+        raise ValueError("Pick or describe the extra work")
     if len(description) > 300:
         raise ValueError("Keep the description under 300 characters")
-
-    def _num(value, label, maximum):
-        if value in (None, ""):
-            return None
-        try:
-            number = Decimal(str(value))
-        except Exception:
-            raise ValueError(f"{label} must be a number")
-        if number < 0 or number > maximum:
-            raise ValueError(f"{label} is out of range")
-        return number
-
     row = models.ExtraWork(
         delivery_id=delivery.delivery_id, order_id=delivery.order_id, description=description,
-        quantity=_num(quantity, "Quantity", 100000), unit=(unit or "").strip()[:20],
-        amount=_num(amount, "Amount", 1000000), added_by=added_by,
+        quantity=qty, unit=(unit or "").strip()[:20], product_id=product.product_id if product else None,
+        amount=amount, added_by=added_by,
     )
     db.add(row)
     db.flush()
     db.expire(delivery, ["extras"])
     return row
+
+
+def extra_work_options(db: Session) -> list[models.Product]:
+    """Items the driver can tap for extra work — the active products & services list."""
+    return list(db.scalars(select(models.Product).where(models.Product.active.is_(True)).order_by(models.Product.name)))
+
+
+def pending_extra_deliveries(db: Session, delivery: models.Delivery) -> list[dict]:
+    """Extra concrete the driver reported delivering (drop quantity went UP) that the customer
+    hasn't acknowledged yet. Collapsed per order line: first old quantity -> latest new quantity."""
+    rows = list(db.scalars(select(models.OrderAdjustment).where(
+        models.OrderAdjustment.delivery_id == delivery.delivery_id,
+        models.OrderAdjustment.customer_accepted_at.is_(None),
+    ).order_by(models.OrderAdjustment.adjustment_id)))
+    lines: dict = {}
+    for r in rows:
+        lines.setdefault(r.order_item_id, []).append(r)
+    out = []
+    for group in lines.values():
+        first, last = group[0], group[-1]
+        if last.new_quantity > first.old_quantity:
+            out.append({"description": last.description, "unit": last.unit,
+                        "ordered": first.old_quantity, "delivered": last.new_quantity,
+                        "extra": last.new_quantity - first.old_quantity})
+    return out
 
 
 def remove_extra_work(db: Session, delivery: models.Delivery, extra_id: int) -> None:
@@ -1678,9 +1711,15 @@ def record_pod(
     accepted_extras: bool = False,
 ) -> models.Delivery:
     pending = pending_extra_work(delivery)
-    if pending and not accepted_extras:
-        raise ValueError("The customer must accept the extra work before signing")
+    pending_drops = pending_extra_deliveries(db, delivery)
+    if (pending or pending_drops) and not accepted_extras:
+        raise ValueError("The customer must accept the extras before signing")
     now = datetime.now(timezone.utc)
+    for adj in db.scalars(select(models.OrderAdjustment).where(
+            models.OrderAdjustment.delivery_id == delivery.delivery_id,
+            models.OrderAdjustment.customer_accepted_at.is_(None))):
+        adj.customer_accepted_at = now
+        adj.customer_accepted_by = signed_by
     for extra in pending:
         extra.accepted_at = now
         extra.accepted_by = signed_by
@@ -1697,8 +1736,10 @@ def record_pod(
     if pending:
         total = sum((e.amount or 0) for e in pending)
         extra_note = f" · EXTRA WORK accepted ({len(pending)} item{'s' if len(pending) != 1 else ''}" + (f", £{total:.2f} ex VAT" if total else ", price to confirm") + ")"
+    if pending_drops:
+        extra_note += " · extra concrete acknowledged"
     notify_office(db, f"Delivered — {delivery.order.order_number}",
-                  f"{delivery.order.customer.display_name} · signed by {signed_by}{extra_note}", "/drop-updates" if pending else "/orders")
+                  f"{delivery.order.customer.display_name} · signed by {signed_by}{extra_note}", "/drop-updates" if (pending or pending_drops) else "/orders")
     return delivery
 
 

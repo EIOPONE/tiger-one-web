@@ -95,7 +95,6 @@ def generate_pod_pdf(delivery: models.Delivery, upload_dir: Path, logo_path: Pat
     if delivery.extras:
         field("Extra work accepted by customer", "; ".join(
             e.description + (f" ({float(e.quantity):g} {e.unit})" if e.quantity is not None else "")
-            + (f" £{float(e.amount):.2f} ex VAT" if e.amount is not None else "")
             for e in delivery.extras if e.accepted_at))
     field("Driver / vehicle", f"{delivery.driver_name} · {delivery.vehicle}".strip(" ·"))
     field("Signed by", delivery.pod_signed_by)

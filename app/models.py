@@ -393,7 +393,8 @@ class ExtraWork(Base):
     description = Column(String, nullable=False)
     quantity = Column(Numeric(14, 3), nullable=True)
     unit = Column(String, nullable=False, default="")
-    amount = Column(Numeric(14, 2), nullable=True)   # ex VAT, if a price was agreed on site; NULL = office to price
+    product_id = Column(Integer, ForeignKey("products.product_id", ondelete="SET NULL"), nullable=True)
+    amount = Column(Numeric(14, 2), nullable=True)   # ex VAT, from the office price list (qty x price); NULL = office to price. Never shown to drivers.
     added_by = Column(String, nullable=False, default="")
     created_at = Column(DateTime, nullable=False, server_default=func.now())
     accepted_at = Column(DateTime, nullable=True)
@@ -434,6 +435,9 @@ class OrderAdjustment(Base):
     invoice_status = Column(String, nullable=False, default="none")
     acknowledged_at = Column(DateTime, nullable=True)
     acknowledged_by = Column(String, nullable=False, default="")
+    # the customer's own acceptance of extra concrete delivered, ticked at sign-off
+    customer_accepted_at = Column(DateTime, nullable=True)
+    customer_accepted_by = Column(String, nullable=False, default="")
 
     order = relationship("Order")
 
