@@ -447,6 +447,18 @@ Each office user connects their own Google account once; Home then shows their G
 4. In Render add `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, redeploy. (Optional: `GOOGLE_REDIRECT_URI` if the address differs.)
 5. Home -> **Connect Google Calendar**.
 
+## Invoices (made in Tiger One, Xero keyed by hand for now)
+
+*Orders -> Invoice* raises an invoice from the order: its lines as delivered plus any extras the customer accepted at sign-off (priced from the price list). It starts as a **Draft** you can edit (lines, prices, dates, notes) - an extra with no price has to be priced before it can be sent. If an order already has an invoice, pressing **Invoice extras** raises a small separate invoice for extras not yet billed.
+
+**Send:** *Send via WhatsApp* opens WhatsApp (the customer's mobile, a ready-written message) with a private link; *Email* does the same by email; *Copy link* for anything else. Sending locks the invoice. The customer's link (`/i/<token>`) is a phone-friendly page with the lines, a PDF download and your bank details; drafts can't be opened. Mark it **Paid** when the money arrives.
+
+**Changes after sending:** *Revise* issues a credit note for the whole invoice and opens a new draft copy to correct and re-send. The original is kept (marked Credited).
+
+**Xero:** every sent invoice and credit note shows "Not in Xero" until someone keys it into Xero (use the same number) and ticks *Entered in Xero*. *Invoices -> Not in Xero yet* is that to-do list. While an order has a Tiger One invoice, the old automatic "push to Xero on Complete" is skipped so you don't get a duplicate.
+
+**Settings -> Invoicing details** holds the company name/address, VAT and company numbers, bank details, number prefixes and next numbers, payment days and the footer text. The values in [square brackets] are placeholders until you edit them. Have your accountant check the layout and wording.
+
 ## Extras (customer acknowledges before signing)
 
 On the driver's job page, **Extras** shows big tap tiles from *Products & Services* (plus "Other" for free text). Tap one, set the amount with the large +/- buttons, tap Add. No prices are shown on the tablet: catalogue items are priced automatically from the office price list (quantity x default price); "Other" is priced by the office.

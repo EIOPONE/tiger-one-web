@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Invoices — Tiger One{% endblock %}
+{% block page_title %}Invoices{% endblock %}
+{% block page_subtitle %}Raise invoices from orders, send them, track payment. Xero is still entered by hand — the "Not in Xero" filter is your to-do list.{% endblock %}
+{% block content %}
+<div class="card">
+  <form method="get" action="/invoices" style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;">
+    <div style="flex:1;min-width:200px;"><label for="q">Search</label><input type="text" id="q" name="q" value="{{ q }}" placeholder="Invoice number or customer"></div>
+    <div><label for="status">Status</label>
+      <select id="status" name="status">
+        <option value="">All</option>
+        {% for s in ['Draft','Sent','Paid','Credited'] %}<option value="{{ s }}" {{ 'selected' if status == s }}>{{ s }}</option>{% endfor %}
+      </select></div>
+    <label style="display:flex;gap:6px;align-items:center;margin-bottom:8px;"><input type="checkbox" name="not_in_xero" value="1" {{ 'checked' if not_in_xero }}> Not in Xero yet{% if to_enter %} <span class="pill pill-confirmed">{{ to_enter }}</span>{% endif %}</label>
+    <button class="btn btn-primary" type="submit">Filter</button>
+  </form>
+</div>
+<div class="card">
+  {% if invoices %}
+  <table>
+    <tr><th>Number</th><th>Customer / job</th><th>Issued</th><th class="right">Total</th><th>Status</th><th>Xero</th></tr>
+    {% for i in invoices %}
+    <tr>
+      <td><a href="/invoices/{{ i.invoice_id }}"><b>{{ i.invoice_number }}</b></a>{% if i.kind == 'Credit note' %}<div class="muted">Credit note</div>{% endif %}</td>
+      <td>{{ i.customer.display_name }}<div class="muted">{{ i.order.project }} · {{ i.order.order_number }}</div></td>
+      <td>{{ i.issue_date.strftime('%d %b %Y') }}</td>
+      <td class="right">{{ '£%.2f' % i.total if i.total >= 0 else '-£%.2f' % (-i.total) }}</td>
+      <td><span class="pill {{ 'pill-completed' if i.status == 'Paid' else ('pill-confirmed' if i.status == 'Sent' else '') }}">{{ i.status }}</span></td>
+      <td>{% if i.status == 'Draft' %}<span class="muted">—</span>{% elif i.in_xero %}<span class="pill pill-completed">In Xero{% if i.xero_ref %} · {{ i.xero_ref }}{% endif %}</span>{% else %}<span class="pill" style="background:#FDECEA;color:#B42318;">Not in Xero</span>{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% else %}
+  <div class="empty">No invoices yet. Open <a href="/orders">Orders</a> and press <b>Invoice</b> on a delivered job.</div>
+  {% endif %}
+</div>
+{% endblock %}

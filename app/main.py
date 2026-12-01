@@ -20,7 +20,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from . import crud, models
-from . import pod_pdf, xero_client, report_pdf, quote_pdf, timesheet_pdf
+from . import invoice_pdf, pod_pdf, xero_client, report_pdf, quote_pdf, timesheet_pdf
 from . import tz
 from . import push_client
 from . import google_client
@@ -1283,6 +1283,207 @@ def staff_deactivate(request: Request, staff_user_id: int, db: Session = Depends
 
 # --- admin settings: dropdown option lists (Admin only) ------------------------------------
 
+# --- invoices -----------------------------------------------------------------------------
+
+def _office_or_redirect(request: Request, db: Session):
+    return require_office_user(request, db)
+
+
+def _invoice_or_404(db: Session, invoice_id: int) -> models.Invoice:
+    invoice = crud.get_invoice(db, invoice_id)
+    if not invoice:
+        raise HTTPException(status_code=404, detail="Invoice not found")
+    return invoice
+
+
+def _invoice_back(invoice_id: int, error: str = "") -> RedirectResponse:
+    from urllib.parse import quote
+    return RedirectResponse(f"/invoices/{invoice_id}" + (f"?error={quote(error)}" if error else ""), status_code=303)
+
+
+@app.get("/invoices", response_class=HTMLResponse)
+def invoices_page(request: Request, status: str = "", not_in_xero: str = "", q: str = "",
+                  db: Session = Depends(db_dependency)):
+    user = require_office_user(request, db)
+    if isinstance(user, RedirectResponse):
+        return user
+    return templates.TemplateResponse(request, "invoices.html", {
+        "user": user, "active": "invoices", "invoices": crud.list_invoices(db, status, bool(not_in_xero), q),
+        "status": status, "not_in_xero": bool(not_in_xero), "q": q,
+        "to_enter": len(crud.list_invoices(db, "", True)),
+    })
+
+
+@app.post("/orders/{order_id}/invoice")
+def order_create_invoice(order_id: int, request: Request, db: Session = Depends(db_dependency)):
+    user = require_office_user(request, db)
+    if isinstance(user, RedirectResponse):
+        return user
+    order = db.get(models.Order, order_id)
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+    try:
+        invoice = crud.create_invoice_for_order(db, order, user.full_name)
+    except ValueError as exc:
+        db.rollback()
+        live = crud.live_invoices(order)
+        return RedirectResponse(f"/invoices/{live[-1].invoice_id}" if live else "/invoices", status_code=303)
+    return RedirectResponse(f"/invoices/{invoice.invoice_id}", status_code=303)
+
+
+@app.get("/invoices/{invoice_id}", response_class=HTMLResponse)
+def invoice_detail(invoice_id: int, request: Request, error: str = "", db: Session = Depends(db_dependency)):
+    user = require_office_user(request, db)
+    if isinstance(user, RedirectResponse):
+        return user
+    invoice = _invoice_or_404(db, invoice_id)
+    base = str(request.base_url).rstrip("/")
+    if base.startswith("http://") and not any(h in base for h in ("localhost", "127.0.0.1")):
+        base = "https://" + base[len("http://"):]
+    link = f"{base}/i/{invoice.public_token}"
+    settings = crud.invoice_settings(db)
+    first = (invoice.customer.contact_name or invoice.customer.display_name).split(" ")[0]
+    word = "credit note" if invoice.kind == "Credit note" else "invoice"
+    message = (f"Hi {first}, here is your {word} {invoice.invoice_number} from {settings['company_name']} "
+               f"for £{abs(invoice.total):,.2f} (job: {invoice.order.project or invoice.order.order_number}). "
+               f"View and pay here: {link}")
+    from urllib.parse import quote
+    wa = crud.whatsapp_number(invoice.customer)
+    return templates.TemplateResponse(request, "invoice_detail.html", {
+        "user": user, "active": "invoices", "invoice": invoice, "error": error, "link": link,
+        "message": message, "wa_url": f"https://wa.me/{wa}?text={quote(message)}" if wa else "",
+        "mailto": (f"mailto:{quote(invoice.customer.email)}?subject={quote(settings['company_name'] + ' ' + word + ' ' + invoice.invoice_number)}&body={quote(message)}"
+                   if invoice.customer.email else ""),
+        "unbilled_extras": [e for e in crud.uninvoiced_extras(invoice.order)] if invoice.status == "Draft" else [],
+    })
+
+
+def _invoice_action(request, db, invoice_id, fn, *args):
+    user = require_office_user(request, db)
+    if isinstance(user, RedirectResponse):
+        return user
+    invoice = _invoice_or_404(db, invoice_id)
+    try:
+        fn(db, invoice, *args)
+    except ValueError as exc:
+        db.rollback()
+        return _invoice_back(invoice_id, str(exc))
+    return _invoice_back(invoice_id)
+
+
+@app.post("/invoices/{invoice_id}/details")
+def invoice_details(invoice_id: int, request: Request, issue_date: str = Form(...), due_date: str = Form(...),
+                    notes: str = Form(""), db: Session = Depends(db_dependency)):
+    return _invoice_action(request, db, invoice_id, crud.update_invoice_details, issue_date, due_date, notes)
+
+
+@app.post("/invoices/{invoice_id}/lines")
+def invoice_line_save(invoice_id: int, request: Request, line_id: int = Form(0), description: str = Form(""),
+                      quantity: str = Form("1"), unit: str = Form(""), unit_price: str = Form("0"),
+                      db: Session = Depends(db_dependency)):
+    return _invoice_action(request, db, invoice_id, crud.save_invoice_line, line_id or None, description, quantity, unit, unit_price)
+
+
+@app.post("/invoices/{invoice_id}/lines/{line_id}/delete")
+def invoice_line_delete(invoice_id: int, line_id: int, request: Request, db: Session = Depends(db_dependency)):
+    return _invoice_action(request, db, invoice_id, crud.delete_invoice_line, line_id)
+
+
+@app.post("/invoices/{invoice_id}/sent")
+def invoice_sent(invoice_id: int, request: Request, via: str = Form("manual"), db: Session = Depends(db_dependency)):
+    return _invoice_action(request, db, invoice_id, crud.mark_invoice_sent, via)
+
+
+@app.post("/invoices/{invoice_id}/paid")
+def invoice_paid(invoice_id: int, request: Request, db: Session = Depends(db_dependency)):
+    return _invoice_action(request, db, invoice_id, crud.mark_invoice_paid)
+
+
+@app.post("/invoices/{invoice_id}/unpaid")
+def invoice_unpaid(invoice_id: int, request: Request, db: Session = Depends(db_dependency)):
+    return _invoice_action(request, db, invoice_id, crud.mark_invoice_unpaid)
+
+
+@app.post("/invoices/{invoice_id}/xero")
+def invoice_xero(invoice_id: int, request: Request, in_xero: str = Form("yes"), xero_ref: str = Form(""),
+                 db: Session = Depends(db_dependency)):
+    return _invoice_action(request, db, invoice_id, crud.set_invoice_in_xero, in_xero == "yes", xero_ref)
+
+
+@app.post("/invoices/{invoice_id}/revise")
+def invoice_revise(invoice_id: int, request: Request, db: Session = Depends(db_dependency)):
+    user = require_office_user(request, db)
+    if isinstance(user, RedirectResponse):
+        return user
+    invoice = _invoice_or_404(db, invoice_id)
+    try:
+        fresh = crud.revise_invoice(db, invoice, user.full_name)
+    except ValueError as exc:
+        db.rollback()
+        return _invoice_back(invoice_id, str(exc))
+    return _invoice_back(fresh.invoice_id)
+
+
+@app.post("/invoices/{invoice_id}/delete")
+def invoice_delete(invoice_id: int, request: Request, db: Session = Depends(db_dependency)):
+    user = require_office_user(request, db)
+    if isinstance(user, RedirectResponse):
+        return user
+    invoice = _invoice_or_404(db, invoice_id)
+    try:
+        crud.delete_draft_invoice(db, invoice)
+    except ValueError as exc:
+        db.rollback()
+        return _invoice_back(invoice_id, str(exc))
+    return RedirectResponse("/invoices", status_code=303)
+
+
+@app.get("/invoices/{invoice_id}/pdf")
+def invoice_pdf_office(invoice_id: int, request: Request, db: Session = Depends(db_dependency)):
+    user = require_office_user(request, db)
+    if isinstance(user, RedirectResponse):
+        return user
+    invoice = _invoice_or_404(db, invoice_id)
+    pdf = invoice_pdf.generate_invoice_pdf(invoice, crud.invoice_settings(db), LOGO_PATH)
+    return Response(content=pdf, media_type="application/pdf",
+                    headers={"Content-Disposition": f'inline; filename="{invoice.invoice_number}.pdf"'})
+
+
+# customer-facing: no login, just the private link (like the delivery/POD link). Drafts are invisible.
+@app.get("/i/{token}", response_class=HTMLResponse)
+def invoice_public(token: str, request: Request, db: Session = Depends(db_dependency)):
+    invoice = crud.get_invoice_by_token(db, token)
+    if not invoice or invoice.status == "Draft":
+        raise HTTPException(status_code=404, detail="Invoice not found")
+    return templates.TemplateResponse(request, "invoice_public.html", {
+        "invoice": invoice, "settings": crud.invoice_settings(db), "token": token,
+    })
+
+
+@app.get("/i/{token}/pdf")
+def invoice_public_pdf(token: str, db: Session = Depends(db_dependency)):
+    invoice = crud.get_invoice_by_token(db, token)
+    if not invoice or invoice.status == "Draft":
+        raise HTTPException(status_code=404, detail="Invoice not found")
+    pdf = invoice_pdf.generate_invoice_pdf(invoice, crud.invoice_settings(db), LOGO_PATH)
+    return Response(content=pdf, media_type="application/pdf",
+                    headers={"Content-Disposition": f'inline; filename="{invoice.invoice_number}.pdf"'})
+
+
+@app.post("/admin/settings/invoicing")
+async def admin_invoicing_settings(request: Request, db: Session = Depends(db_dependency)):
+    user = require_admin_user(request, db)
+    if isinstance(user, RedirectResponse):
+        return user
+    form = await request.form()
+    try:
+        crud.save_invoice_settings(db, dict(form))
+    except ValueError as exc:
+        db.rollback()
+        return RedirectResponse(f"/admin/settings?invoice_error={str(exc)}", status_code=303)
+    return RedirectResponse("/admin/settings?saved=1", status_code=303)
+
+
 @app.get("/admin/settings", response_class=HTMLResponse)
 def admin_settings_page(request: Request, db: Session = Depends(db_dependency)):
     user = require_admin_user(request, db)
@@ -1293,6 +1494,8 @@ def admin_settings_page(request: Request, db: Session = Depends(db_dependency)):
         "payment_terms_options": crud.payment_terms_options(db),
         "customer_group_options": crud.customer_group_options(db),
         "supplier_group_options": crud.supplier_group_options(db),
+        "inv": crud.invoice_settings(db), "invoice_error": request.query_params.get("invoice_error", ""),
+        "saved": request.query_params.get("saved", ""),
     })
 
 

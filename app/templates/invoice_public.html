@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ invoice.kind }} {{ invoice.invoice_number }} — {{ settings.company_name }}</title>
+<style>
+  :root { --ink:#17191C; --muted:#70757C; --line:#DFE2E4; --orange:#E3783E; --green:#247A52; }
+  body { margin:0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background:#F4F5F5; color:var(--ink); }
+  main { max-width:560px; margin:0 auto; padding:16px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:14px; padding:18px; margin-bottom:14px; }
+  h1 { font-size:20px; margin:0 0 2px; } .muted { color:var(--muted); font-size:14px; }
+  .line { display:flex; justify-content:space-between; gap:10px; padding:8px 0; border-bottom:1px solid var(--line); font-size:15px; }
+  .total { font-size:26px; font-weight:800; }
+  .badge { display:inline-block; padding:4px 12px; border-radius:999px; font-weight:700; font-size:13px; background:#FFF0E7; color:#B85A22; }
+  .badge.paid { background:#E7F3ED; color:var(--green); }
+  a.btn { display:block; text-align:center; background:var(--orange); color:#fff; padding:16px; border-radius:12px; font-weight:800; text-decoration:none; font-size:16px; }
+  dl { margin:0; display:grid; grid-template-columns:auto 1fr; gap:6px 14px; font-size:15px; } dt { color:var(--muted); } dd { margin:0; font-weight:700; word-break:break-all; }
+</style></head><body><main>
+  <div class="card">
+    <div class="muted">{{ settings.company_name }}</div>
+    <h1>{{ invoice.kind }} {{ invoice.invoice_number }}</h1>
+    <div class="muted">{{ invoice.order.project or invoice.order.order_number }}{% if invoice.order.site_address %} · {{ invoice.order.site_address }}{% endif %}</div>
+    <div style="margin-top:10px;"><span class="badge {{ 'paid' if invoice.status == 'Paid' }}">{{ 'Paid — thank you' if invoice.status == 'Paid' else ('Credited' if invoice.status == 'Credited' else ('Credit note' if invoice.kind == 'Credit note' else 'Payment due ' + invoice.due_date.strftime('%d %b %Y'))) }}</span></div>
+  </div>
+  <div class="card">
+    {% for l in invoice.lines %}<div class="line"><span>{{ l.description }}<br><span class="muted">{{ '%g' % l.quantity }} {{ l.unit }} × £{{ '%.2f' % l.unit_price }}</span></span><b>{{ '£%.2f' % l.line_total if l.line_total >= 0 else '-£%.2f' % (-l.line_total) }}</b></div>{% endfor %}
+    <div class="line"><span class="muted">Subtotal</span><span>£{{ '%.2f' % invoice.subtotal }}</span></div>
+    <div class="line"><span class="muted">VAT {{ '%g' % invoice.tax_rate }}%</span><span>£{{ '%.2f' % invoice.tax_total }}</span></div>
+    <div class="line" style="border:0;"><span><b>{{ 'Total' }}</b></span><span class="total">{{ '£%.2f' % invoice.total if invoice.total >= 0 else '-£%.2f' % (-invoice.total) }}</span></div>
+  </div>
+  {% if invoice.kind == 'Invoice' and invoice.status == 'Sent' %}
+  <div class="card">
+    <b>Pay by bank transfer</b>
+    <dl style="margin-top:10px;">
+      <dt>Account name</dt><dd>{{ settings.bank_account_name }}</dd>
+      <dt>Bank</dt><dd>{{ settings.bank_name }}</dd>
+      <dt>Sort code</dt><dd>{{ settings.bank_sort_code }}</dd>
+      <dt>Account no.</dt><dd>{{ settings.bank_account_number }}</dd>
+      <dt>Reference</dt><dd>{{ invoice.invoice_number }}</dd>
+    </dl>
+  </div>
+  {% endif %}
+  <a class="btn" href="/i/{{ token }}/pdf">⬇ Download PDF</a>
+  <p class="muted" style="text-align:center;">{{ settings.company_name }}{% if settings.company_phone %} · {{ settings.company_phone }}{% endif %}</p>
+</main></body></html>

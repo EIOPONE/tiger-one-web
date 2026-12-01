@@ -2155,6 +2155,8 @@ def sync_order_to_xero(db: Session, order: models.Order, client_id: str, client_
     raises — a failed Xero push doesn't undo marking the order Completed."""
     if order.xero_invoice_id:
         return
+    if db.scalar(select(func.count()).select_from(models.Invoice).where(models.Invoice.order_id == order.order_id)):
+        return  # invoiced in Tiger One: Xero is keyed by hand for now, so don't raise a duplicate
     try:
         connection = ensure_valid_xero_token(db, client_id, client_secret)
         if not connection:
@@ -2174,6 +2176,277 @@ def sync_order_to_xero(db: Session, order: models.Order, client_id: str, client_
         db.flush()
     except Exception:
         pass
+
+
+# --- invoicing (Tiger One invoices; Xero keyed by hand for now) ---------------------------------
+
+INVOICE_SETTING_DEFAULTS = {
+    "company_name": "Tiger Concrete Ltd",
+    "company_address": "[Registered address - edit in Settings]",
+    "company_phone": "",
+    "company_email": "",
+    "company_vat": "GB [VAT number - edit in Settings]",
+    "company_number": "[Company number - edit in Settings]",
+    "bank_name": "[Bank name]",
+    "bank_account_name": "Tiger Concrete Ltd",
+    "bank_sort_code": "00-00-00",
+    "bank_account_number": "00000000",
+    "invoice_prefix": "TC-INV-",
+    "next_invoice_number": "1001",
+    "credit_prefix": "TC-CN-",
+    "next_credit_number": "1",
+    "payment_days": "0",
+    "invoice_footer": "Payment is due on receipt unless otherwise agreed. Please quote the invoice number as your payment reference.",
+}
+
+
+def invoice_settings(db: Session) -> dict:
+    return {k: get_setting(db, k, default) or default for k, default in INVOICE_SETTING_DEFAULTS.items()}
+
+
+def save_invoice_settings(db: Session, values: dict) -> None:
+    for key in INVOICE_SETTING_DEFAULTS:
+        if key not in values:
+            continue
+        value = str(values[key]).strip()
+        if key in ("next_invoice_number", "next_credit_number", "payment_days") and not value.isdigit():
+            raise ValueError("Numbers only for the next numbers and payment days")
+        row = db.get(models.Setting, key)
+        if row:
+            row.value = value
+        else:
+            db.add(models.Setting(key=key, value=value))
+    db.flush()
+
+
+def _next_invoice_counter(db: Session, prefix_key: str, counter_key: str) -> str:
+    settings = invoice_settings(db)
+    number = int(settings[counter_key])
+    row = db.get(models.Setting, counter_key)
+    if row:
+        row.value = str(number + 1)
+    else:
+        db.add(models.Setting(key=counter_key, value=str(number + 1)))
+    db.flush()
+    return f"{settings[prefix_key]}{number}"
+
+
+def _recalc_invoice(invoice: models.Invoice) -> None:
+    for line in invoice.lines:
+        line.line_total = (Decimal(line.quantity) * Decimal(line.unit_price)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    invoice.subtotal = sum((l.line_total for l in invoice.lines), Decimal("0"))
+    invoice.tax_total = (invoice.subtotal * Decimal(invoice.tax_rate) / Decimal(100)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    invoice.total = invoice.subtotal + invoice.tax_total
+
+
+def live_invoices(order: models.Order) -> list[models.Invoice]:
+    return [i for i in order.invoices if i.kind == "Invoice" and i.status != "Credited"]
+
+
+def uninvoiced_extras(order: models.Order) -> list[models.ExtraWork]:
+    out = []
+    for delivery in order.deliveries:
+        out += [e for e in delivery.extras if e.accepted_at and not e.invoice_id]
+    return out
+
+
+def _new_invoice(db: Session, order: models.Order, kind: str, number: str, by: str) -> models.Invoice:
+    import secrets
+    settings = invoice_settings(db)
+    today = date.today()
+    invoice = models.Invoice(
+        invoice_number=number, kind=kind, order_id=order.order_id, customer_id=order.customer_id,
+        status="Draft", issue_date=today, due_date=today + timedelta(days=int(settings["payment_days"])),
+        tax_rate=order.tax_rate, public_token=secrets.token_urlsafe(24), created_by=by,
+    )
+    db.add(invoice)
+    db.flush()
+    db.expire(order, ["invoices"])
+    return invoice
+
+
+def create_invoice_for_order(db: Session, order: models.Order, by: str) -> models.Invoice:
+    """First invoice for an order: the order's lines (as delivered) plus any accepted extras.
+    If a live invoice already exists, this raises an extras-only invoice for whatever extras
+    haven't been billed yet."""
+    extras = uninvoiced_extras(order)
+    existing = live_invoices(order)
+    if existing and not extras:
+        raise ValueError("Everything on this order is already invoiced")
+    invoice = _new_invoice(db, order, "Invoice", _next_invoice_counter(db, "invoice_prefix", "next_invoice_number"), by)
+    if not existing:
+        for item in order.items:
+            db.add(models.InvoiceLine(invoice_id=invoice.invoice_id, description=item.description,
+                                      quantity=item.quantity, unit=item.unit, unit_price=item.unit_price))
+    for extra in extras:
+        qty = extra.quantity if extra.quantity else Decimal(1)
+        unit_price = (extra.amount / qty).quantize(Decimal("0.01")) if extra.amount is not None else Decimal(0)
+        db.add(models.InvoiceLine(invoice_id=invoice.invoice_id, description="Extra: " + extra.description,
+                                  quantity=qty, unit=extra.unit, unit_price=unit_price, extra_id=extra.extra_id))
+        extra.invoice_id = invoice.invoice_id
+    db.flush()
+    db.refresh(invoice)
+    _recalc_invoice(invoice)
+    db.flush()
+    return invoice
+
+
+def _require_draft(invoice: models.Invoice) -> None:
+    if invoice.status != "Draft":
+        raise ValueError("Only draft invoices can be edited - use Revise for a sent one")
+
+
+def save_invoice_line(db: Session, invoice: models.Invoice, line_id: int | None, description: str,
+                      quantity, unit: str, unit_price) -> None:
+    _require_draft(invoice)
+    description = (description or "").strip()
+    if not description:
+        raise ValueError("Add a description")
+    try:
+        qty, price = Decimal(str(quantity)), Decimal(str(unit_price))
+    except Exception:
+        raise ValueError("Quantity and price must be numbers")
+    if qty <= 0 or qty > 1000000 or price < 0 or price > 1000000:
+        raise ValueError("Quantity or price is out of range")
+    line = next((l for l in invoice.lines if l.line_id == line_id), None) if line_id else None
+    if line_id and not line:
+        raise ValueError("Line not found")
+    if not line:
+        line = models.InvoiceLine(invoice_id=invoice.invoice_id)
+        db.add(line)
+    line.description, line.quantity, line.unit, line.unit_price = description, qty, (unit or "").strip()[:20], price
+    db.flush()
+    db.refresh(invoice)
+    _recalc_invoice(invoice)
+    db.flush()
+
+
+def delete_invoice_line(db: Session, invoice: models.Invoice, line_id: int) -> None:
+    _require_draft(invoice)
+    line = next((l for l in invoice.lines if l.line_id == line_id), None)
+    if line:
+        if line.extra_id:
+            extra = db.get(models.ExtraWork, line.extra_id)
+            if extra:
+                extra.invoice_id = None   # goes back to "not billed yet"
+        db.delete(line)
+        db.flush()
+        db.refresh(invoice)
+        _recalc_invoice(invoice)
+        db.flush()
+
+
+def delete_draft_invoice(db: Session, invoice: models.Invoice) -> None:
+    _require_draft(invoice)
+    for extra in db.scalars(select(models.ExtraWork).where(models.ExtraWork.invoice_id == invoice.invoice_id)):
+        extra.invoice_id = None
+    db.delete(invoice)
+    db.flush()
+
+
+def update_invoice_details(db: Session, invoice: models.Invoice, issue_date: str, due_date: str, notes: str) -> None:
+    _require_draft(invoice)
+    try:
+        invoice.issue_date, invoice.due_date = date.fromisoformat(issue_date), date.fromisoformat(due_date)
+    except ValueError:
+        raise ValueError("Check the dates")
+    invoice.notes = (notes or "").strip()[:1000]
+    db.flush()
+
+
+def mark_invoice_sent(db: Session, invoice: models.Invoice, via: str) -> None:
+    if invoice.status == "Draft":
+        if not invoice.lines or invoice.total <= 0 and invoice.kind == "Invoice":
+            raise ValueError("Add priced lines before sending")
+        if any(l.unit_price == 0 for l in invoice.lines):
+            raise ValueError("A line has no price yet - price it first")
+        invoice.status = "Sent"
+    if not invoice.sent_at:
+        invoice.sent_at = datetime.now(timezone.utc)
+    invoice.sent_via = via[:20]
+    db.flush()
+
+
+def mark_invoice_paid(db: Session, invoice: models.Invoice) -> None:
+    if invoice.status not in ("Sent", "Paid"):
+        raise ValueError("Send the invoice first")
+    invoice.status = "Paid"
+    invoice.paid_at = invoice.paid_at or datetime.now(timezone.utc)
+    db.flush()
+
+
+def mark_invoice_unpaid(db: Session, invoice: models.Invoice) -> None:
+    if invoice.status == "Paid":
+        invoice.status, invoice.paid_at = "Sent", None
+        db.flush()
+
+
+def set_invoice_in_xero(db: Session, invoice: models.Invoice, in_xero: bool, ref: str = "") -> None:
+    invoice.in_xero = in_xero
+    invoice.xero_ref = (ref or "").strip()[:50] if in_xero else ""
+    db.flush()
+
+
+def revise_invoice(db: Session, invoice: models.Invoice, by: str) -> models.Invoice:
+    """A sent invoice needs changing: issue a credit note that cancels it and open a fresh draft
+    copy to correct and re-send. The original is kept, marked Credited."""
+    if invoice.kind != "Invoice" or invoice.status not in ("Sent", "Paid"):
+        raise ValueError("Only a sent invoice can be revised")
+    credit = _new_invoice(db, invoice.order, "Credit note", _next_invoice_counter(db, "credit_prefix", "next_credit_number"), by)
+    credit.credits_invoice_id = invoice.invoice_id
+    credit.status, credit.sent_at, credit.sent_via = "Sent", datetime.now(timezone.utc), "auto"
+    credit.tax_rate = invoice.tax_rate
+    for line in invoice.lines:
+        db.add(models.InvoiceLine(invoice_id=credit.invoice_id, description=line.description,
+                                  quantity=-line.quantity, unit=line.unit, unit_price=line.unit_price))
+    db.flush(); db.refresh(credit); _recalc_invoice(credit)
+    fresh = _new_invoice(db, invoice.order, "Invoice", _next_invoice_counter(db, "invoice_prefix", "next_invoice_number"), by)
+    fresh.revises_invoice_id = invoice.invoice_id
+    for line in invoice.lines:
+        db.add(models.InvoiceLine(invoice_id=fresh.invoice_id, description=line.description, quantity=line.quantity,
+                                  unit=line.unit, unit_price=line.unit_price, extra_id=line.extra_id))
+        if line.extra_id:
+            extra = db.get(models.ExtraWork, line.extra_id)
+            if extra:
+                extra.invoice_id = fresh.invoice_id
+    invoice.status = "Credited"
+    db.flush(); db.refresh(fresh); _recalc_invoice(fresh)
+    db.flush()
+    return fresh
+
+
+def get_invoice(db: Session, invoice_id: int) -> models.Invoice | None:
+    return db.get(models.Invoice, invoice_id)
+
+
+def get_invoice_by_token(db: Session, token: str) -> models.Invoice | None:
+    return db.scalar(select(models.Invoice).where(models.Invoice.public_token == token))
+
+
+def list_invoices(db: Session, status: str = "", not_in_xero: bool = False, search: str = "") -> list[models.Invoice]:
+    q = select(models.Invoice).order_by(models.Invoice.invoice_id.desc())
+    if status:
+        q = q.where(models.Invoice.status == status)
+    if not_in_xero:
+        q = q.where(models.Invoice.in_xero.is_(False), models.Invoice.status.in_(["Sent", "Paid"]))
+    if search:
+        like = f"%{search.strip()}%"
+        q = q.join(models.Customer, models.Customer.customer_id == models.Invoice.customer_id).where(
+            or_(models.Invoice.invoice_number.ilike(like), models.Customer.display_name.ilike(like)))
+    return list(db.scalars(q.limit(300)))
+
+
+def whatsapp_number(customer: models.Customer) -> str:
+    """UK mobile -> international digits for wa.me (07123 456789 -> 447123456789)."""
+    raw = "".join(ch for ch in (customer.mobile or customer.telephone or "") if ch.isdigit() or ch == "+")
+    digits = raw.lstrip("+")
+    if raw.startswith("+"):
+        return digits
+    if digits.startswith("00"):
+        return digits[2:]
+    if digits.startswith("0"):
+        return "44" + digits[1:]
+    return digits
 
 
 # --- sales reports ----------------------------------------------------------------------

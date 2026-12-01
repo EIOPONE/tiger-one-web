@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+{% block title %}{{ invoice.invoice_number }} — Tiger One{% endblock %}
+{% block page_title %}{{ invoice.kind }} {{ invoice.invoice_number }}{% endblock %}
+{% block page_subtitle %}{{ invoice.customer.display_name }} · {{ invoice.order.project or invoice.order.order_number }}{% endblock %}
+{% block page_actions %}
+  <a class="btn btn-outline" href="/invoices">‹ All invoices</a>
+  <a class="btn btn-outline" href="/invoices/{{ invoice.invoice_id }}/pdf" target="_blank">PDF</a>
+{% endblock %}
+{% block content %}
+{% set editable = invoice.status == 'Draft' %}
+{% if error %}<div class="card" style="border-left:4px solid #B42318;color:#B42318;font-weight:700;">{{ error }}</div>{% endif %}
+
+<div class="card" style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:space-between;">
+  <div>
+    <span class="pill {{ 'pill-completed' if invoice.status == 'Paid' else ('pill-confirmed' if invoice.status == 'Sent' else '') }}" style="font-size:14px;">{{ invoice.status }}</span>
+    {% if invoice.credits_invoice_id %}<span class="muted"> · cancels another invoice</span>{% endif %}
+    {% if invoice.revises_invoice_id %}<span class="muted"> · replaces an earlier invoice (credit note issued)</span>{% endif %}
+    {% if invoice.sent_at %}<div class="muted" style="margin-top:4px;">Sent {{ invoice.sent_at | uk_time }}{% if invoice.sent_via %} via {{ invoice.sent_via }}{% endif %}{% if invoice.paid_at %} · Paid {{ invoice.paid_at | uk_time }}{% endif %}</div>{% endif %}
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+    {% if invoice.status in ('Sent','Paid') and invoice.kind == 'Invoice' %}
+      <form method="post" action="/invoices/{{ invoice.invoice_id }}/revise" onsubmit="return confirm('This issues a credit note for the whole invoice and opens a new draft copy for you to correct. Continue?');"><button class="btn btn-outline" type="submit">Revise…</button></form>
+    {% endif %}
+    {% if invoice.status == 'Sent' %}<form method="post" action="/invoices/{{ invoice.invoice_id }}/paid"><button class="btn btn-primary" type="submit">Mark as paid</button></form>{% endif %}
+    {% if invoice.status == 'Paid' %}<form method="post" action="/invoices/{{ invoice.invoice_id }}/unpaid"><button class="btn btn-outline" type="submit">Undo paid</button></form>{% endif %}
+    {% if editable %}<form method="post" action="/invoices/{{ invoice.invoice_id }}/delete" onsubmit="return confirm('Delete this draft?');"><button class="btn btn-outline" style="color:#B42318;" type="submit">Delete draft</button></form>{% endif %}
+  </div>
+</div>
+
+{% if editable and unbilled_extras %}
+<div class="card" style="border-left:4px solid var(--orange);">Extras accepted by the customer but not on any invoice yet: {{ unbilled_extras | map(attribute='description') | join(', ') }}. Press <b>Invoice</b> on the order again to raise them.</div>
+{% endif %}
+
+<div class="card">
+  <h2>Lines</h2>
+  <table>
+    <tr><th>Description</th><th class="right">Qty</th><th>Unit</th><th class="right">Unit price (ex VAT)</th><th class="right">Total</th><th></th></tr>
+    {% for l in invoice.lines %}
+    <tr>
+      {% if editable %}
+      <form method="post" action="/invoices/{{ invoice.invoice_id }}/lines" id="l{{ l.line_id }}"><input type="hidden" name="line_id" value="{{ l.line_id }}"></form>
+      <td><input form="l{{ l.line_id }}" name="description" value="{{ l.description }}" style="min-width:220px;"></td>
+      <td><input form="l{{ l.line_id }}" name="quantity" value="{{ '%g' % l.quantity }}" style="width:80px;text-align:right;"></td>
+      <td><input form="l{{ l.line_id }}" name="unit" value="{{ l.unit }}" style="width:70px;"></td>
+      <td><input form="l{{ l.line_id }}" name="unit_price" value="{{ '%.2f' % l.unit_price }}" style="width:100px;text-align:right;{{ 'border-color:#B42318;' if l.unit_price == 0 }}"></td>
+      <td class="right">£{{ '%.2f' % l.line_total }}</td>
+      <td style="white-space:nowrap;">
+        <button form="l{{ l.line_id }}" class="btn btn-outline btn-small" type="submit">Save</button>
+        <button class="btn btn-outline btn-small" style="color:#B42318;" type="submit" formmethod="post" formaction="/invoices/{{ invoice.invoice_id }}/lines/{{ l.line_id }}/delete" onclick="return confirm('Remove this line?');">✕</button>
+      </td>
+      {% else %}
+      <td>{{ l.description }}</td><td class="right">{{ '%g' % l.quantity }}</td><td>{{ l.unit }}</td><td class="right">£{{ '%.2f' % l.unit_price }}</td><td class="right">{{ '£%.2f' % l.line_total if l.line_total >= 0 else '-£%.2f' % (-l.line_total) }}</td><td></td>
+      {% endif %}
+    </tr>
+    {% endfor %}
+    {% if editable %}
+    <tr>
+      <form method="post" action="/invoices/{{ invoice.invoice_id }}/lines" id="newline"></form>
+      <td><input form="newline" name="description" placeholder="Add a line…" style="min-width:220px;"></td>
+      <td><input form="newline" name="quantity" value="1" style="width:80px;text-align:right;"></td>
+      <td><input form="newline" name="unit" style="width:70px;"></td>
+      <td><input form="newline" name="unit_price" value="0.00" style="width:100px;text-align:right;"></td>
+      <td></td><td><button form="newline" class="btn btn-primary btn-small" type="submit">Add</button></td>
+    </tr>
+    {% endif %}
+  </table>
+  <div style="text-align:right;margin-top:10px;line-height:1.8;">
+    Subtotal £{{ '%.2f' % invoice.subtotal }}<br>VAT {{ '%g' % invoice.tax_rate }}% £{{ '%.2f' % invoice.tax_total }}<br>
+    <b style="font-size:18px;">Total {{ '£%.2f' % invoice.total if invoice.total >= 0 else '-£%.2f' % (-invoice.total) }}</b>
+  </div>
+</div>
+
+{% if editable %}
+<div class="card">
+  <h2>Dates and notes</h2>
+  <form method="post" action="/invoices/{{ invoice.invoice_id }}/details" style="display:flex;gap:10px;flex-wrap:wrap;align-items:end;">
+    <div><label>Issue date</label><input type="date" name="issue_date" value="{{ invoice.issue_date.isoformat() }}"></div>
+    <div><label>Due date</label><input type="date" name="due_date" value="{{ invoice.due_date.isoformat() }}"></div>
+    <div style="flex:1;min-width:220px;"><label>Notes (shown on the invoice)</label><input name="notes" value="{{ invoice.notes }}" maxlength="1000"></div>
+    <button class="btn btn-outline" type="submit">Save</button>
+  </form>
+</div>
+{% endif %}
+
+<div class="card">
+  <h2>Send to the customer</h2>
+  {% if editable %}
+    <p class="muted" style="margin-top:0;">Check the lines and prices above, then send. Sending locks the invoice (use Revise afterwards if something changes). Every line needs a price.</p>
+  {% endif %}
+  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+    {% if wa_url %}<button type="button" class="btn btn-primary" onclick="sendVia('whatsapp','{{ wa_url }}')">💬 Send via WhatsApp</button>
+    {% else %}<span class="muted">No mobile number on the customer — add one to send by WhatsApp.</span>{% endif %}
+    {% if mailto %}<button type="button" class="btn btn-outline" onclick="sendVia('email','{{ mailto }}')">✉️ Email</button>{% endif %}
+    <button type="button" class="btn btn-outline" onclick="copyLink()">🔗 Copy link</button>
+    {% if editable %}<button type="button" class="btn btn-outline" onclick="sendVia('manual','')">Mark as sent</button>{% endif %}
+  </div>
+  <input type="text" readonly id="invlink" value="{{ link }}" onclick="this.select()" style="width:100%;font-size:12px;">
+  <p class="muted" style="font-size:12px;">The customer opens a phone-friendly page with the invoice, a PDF download and your bank details. Drafts can't be opened until sent.</p>
+</div>
+
+{% if invoice.status != 'Draft' %}
+<div class="card">
+  <h2>Xero (entered by hand for now)</h2>
+  {% if invoice.in_xero %}
+    <p>✅ Entered in Xero{% if invoice.xero_ref %} as <b>{{ invoice.xero_ref }}</b>{% endif %}.</p>
+    <form method="post" action="/invoices/{{ invoice.invoice_id }}/xero"><input type="hidden" name="in_xero" value="no"><button class="btn btn-outline btn-small" type="submit">Not actually in Xero</button></form>
+  {% else %}
+    <p class="muted" style="margin-top:0;">Key this into Xero using the same invoice number, then tick it off here.</p>
+    <form method="post" action="/invoices/{{ invoice.invoice_id }}/xero" style="display:flex;gap:8px;align-items:end;flex-wrap:wrap;">
+      <input type="hidden" name="in_xero" value="yes">
+      <div><label>Xero number (optional)</label><input name="xero_ref" placeholder="e.g. INV-0123"></div>
+      <button class="btn btn-primary" type="submit">Entered in Xero ✓</button>
+    </form>
+  {% endif %}
+</div>
+{% endif %}
+
+<script>
+  async function sendVia(via, url) {
+    const w = url ? window.open(url, '_blank') : null;   // open first so the popup isn't blocked
+    try { await fetch('/invoices/{{ invoice.invoice_id }}/sent', { method: 'POST', body: new URLSearchParams({ via }) }); } catch (e) {}
+    location.reload();
+  }
+  function copyLink() { const i = document.getElementById('invlink'); i.select(); navigator.clipboard && navigator.clipboard.writeText(i.value); }
+</script>
+{% endblock %}

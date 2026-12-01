@@ -322,6 +322,53 @@ class OrderMaterialReservation(Base):
     )
 
 
+class Invoice(Base):
+    """A customer invoice (or credit note) raised in Tiger One. Xero is still keyed by hand
+    for now, so each invoice tracks whether it has been entered there (in_xero / xero_ref)."""
+    __tablename__ = "invoices"
+
+    invoice_id = Column(Integer, primary_key=True)
+    invoice_number = Column(String, nullable=False, unique=True)
+    kind = Column(String, nullable=False, default="Invoice")          # Invoice | Credit note
+    order_id = Column(Integer, ForeignKey("orders.order_id", ondelete="CASCADE"), nullable=False)
+    customer_id = Column(Integer, ForeignKey("customers.customer_id"), nullable=False)
+    status = Column(String, nullable=False, default="Draft")          # Draft | Sent | Paid | Credited
+    issue_date = Column(Date, nullable=False)
+    due_date = Column(Date, nullable=False)
+    subtotal = Column(Numeric(14, 2), nullable=False, default=0)
+    tax_rate = Column(Numeric(6, 2), nullable=False, default=20)
+    tax_total = Column(Numeric(14, 2), nullable=False, default=0)
+    total = Column(Numeric(14, 2), nullable=False, default=0)
+    notes = Column(String, nullable=False, default="")
+    public_token = Column(String, nullable=False, unique=True)
+    credits_invoice_id = Column(Integer, ForeignKey("invoices.invoice_id"), nullable=True)   # credit note -> the invoice it cancels
+    revises_invoice_id = Column(Integer, nullable=True)                                    # new draft -> the invoice it replaces
+    in_xero = Column(Boolean, nullable=False, default=False)
+    xero_ref = Column(String, nullable=False, default="")
+    sent_at = Column(DateTime, nullable=True)
+    sent_via = Column(String, nullable=False, default="")
+    paid_at = Column(DateTime, nullable=True)
+    created_by = Column(String, nullable=False, default="")
+    created_at = Column(DateTime, nullable=False, server_default=func.now())
+
+    order = relationship("Order", backref="invoices")
+    customer = relationship("Customer")
+    lines = relationship("InvoiceLine", cascade="all, delete-orphan", backref="invoice", order_by="InvoiceLine.line_id")
+
+
+class InvoiceLine(Base):
+    __tablename__ = "invoice_lines"
+
+    line_id = Column(Integer, primary_key=True)
+    invoice_id = Column(Integer, ForeignKey("invoices.invoice_id", ondelete="CASCADE"), nullable=False)
+    description = Column(String, nullable=False)
+    quantity = Column(Numeric(14, 3), nullable=False, default=1)
+    unit = Column(String, nullable=False, default="")
+    unit_price = Column(Numeric(14, 2), nullable=False, default=0)
+    line_total = Column(Numeric(14, 2), nullable=False, default=0)
+    extra_id = Column(Integer, nullable=True)   # set when the line bills a customer-accepted extra
+
+
 class Setting(Base):
     __tablename__ = "settings"
 
@@ -403,6 +450,7 @@ class ExtraWork(Base):
     acknowledged_at = Column(DateTime, nullable=True)   # office has dealt with it (taken payment / invoiced)
     acknowledged_by = Column(String, nullable=False, default="")
 
+    invoice_id = Column(Integer, nullable=True)   # the invoice this extra was billed on
     delivery = relationship("Delivery", back_populates="extras")
     order = relationship("Order")
 

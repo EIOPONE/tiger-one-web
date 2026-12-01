@@ -4,6 +4,36 @@
 {% block page_subtitle %}Admin-only — manage the dropdown option lists used elsewhere in Tiger One.{% endblock %}
 {% block content %}
 
+<div class="card" id="invoicing">
+  <h2>Invoicing details</h2>
+  <p class="muted" style="font-size:13px;">Printed on every invoice and shown on the customer's invoice page. The values in [square brackets] are placeholders - replace them. Check the wording and layout with your accountant.</p>
+  {% if saved %}<div style="color:#247A52;font-weight:700;margin-bottom:8px;">Saved.</div>{% endif %}
+  {% if invoice_error %}<div style="color:#B42318;font-weight:700;margin-bottom:8px;">{{ invoice_error }}</div>{% endif %}
+  <form method="post" action="/admin/settings/invoicing">
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;">
+      <div><label>Company name</label><input name="company_name" value="{{ inv.company_name }}"></div>
+      <div><label>Registered address</label><input name="company_address" value="{{ inv.company_address }}"></div>
+      <div><label>Phone</label><input name="company_phone" value="{{ inv.company_phone }}"></div>
+      <div><label>Email</label><input name="company_email" value="{{ inv.company_email }}"></div>
+      <div><label>VAT number</label><input name="company_vat" value="{{ inv.company_vat }}"></div>
+      <div><label>Company number</label><input name="company_number" value="{{ inv.company_number }}"></div>
+      <div><label>Bank name</label><input name="bank_name" value="{{ inv.bank_name }}"></div>
+      <div><label>Account name</label><input name="bank_account_name" value="{{ inv.bank_account_name }}"></div>
+      <div><label>Sort code</label><input name="bank_sort_code" value="{{ inv.bank_sort_code }}"></div>
+      <div><label>Account number</label><input name="bank_account_number" value="{{ inv.bank_account_number }}"></div>
+      <div><label>Invoice number prefix</label><input name="invoice_prefix" value="{{ inv.invoice_prefix }}"></div>
+      <div><label>Next invoice number</label><input name="next_invoice_number" value="{{ inv.next_invoice_number }}" inputmode="numeric"></div>
+      <div><label>Credit note prefix</label><input name="credit_prefix" value="{{ inv.credit_prefix }}"></div>
+      <div><label>Next credit note number</label><input name="next_credit_number" value="{{ inv.next_credit_number }}" inputmode="numeric"></div>
+      <div><label>Payment due after (days; 0 = on receipt)</label><input name="payment_days" value="{{ inv.payment_days }}" inputmode="numeric"></div>
+    </div>
+    <label style="margin-top:10px;">Footer text on invoices</label>
+    <textarea name="invoice_footer" rows="2">{{ inv.invoice_footer }}</textarea>
+    <p class="muted" style="font-size:12px;">To carry on from your Xero numbering, set the prefix and "next invoice number" to match, and key each invoice into Xero with the same number.</p>
+    <button class="btn btn-primary" type="submit">Save invoicing details</button>
+  </form>
+</div>
+
 <div class="card">
   <h2>Payment terms options</h2>
   <p class="muted" style="font-size:13px;">Shown on the Customer form's Payment Terms dropdown.</p>

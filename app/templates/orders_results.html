@@ -93,6 +93,11 @@
         {% if o.status in ['Draft', 'Confirmed'] %}<form method="post" action="/orders/{{ o.order_id }}/status"><input type="hidden" name="status" value="Cancelled"><button class="btn btn-outline btn-small" type="submit">Cancel</button></form>{% endif %}
         {% if o.status == 'Confirmed' %}<form method="post" action="/orders/{{ o.order_id }}/status"><input type="hidden" name="status" value="Completed"><button class="btn btn-outline btn-small" type="submit">Complete</button></form>{% endif %}
         <a class="btn btn-outline btn-small" href="/orders/{{ o.order_id }}/pdf" target="_blank">PDF</a>
+        {% if o.status in ('Confirmed', 'Completed') %}
+          {% set invs = o.invoices | selectattr('kind', 'equalto', 'Invoice') | list %}
+          {% for i in invs %}<a class="btn btn-small" style="background:#E7F3ED;color:var(--green);border:1px solid #BEE3CE;" href="/invoices/{{ i.invoice_id }}" title="{{ i.status }}">{{ i.invoice_number }}</a>{% endfor %}
+          <form method="post" action="/orders/{{ o.order_id }}/invoice" class="toggle-form" style="display:inline;"><button class="btn btn-small btn-primary" type="submit">{{ 'Invoice extras' if invs else 'Invoice' }}</button></form>
+        {% endif %}
         {% if user.role == 'Admin' %}
         <form method="post" action="/orders/{{ o.order_id }}/delete" onsubmit="return confirm('Permanently delete order {{ o.order_number }}?{{ ' It has already been invoiced in Xero \u2014 this will NOT remove that invoice, only the Tiger One record.' if o.xero_invoice_number else '' }} This cannot be undone.');">
           <button class="btn btn-outline btn-small" type="submit" style="color:#B42318;">Delete</button>
