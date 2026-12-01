@@ -14,9 +14,12 @@
         {% if o.site_address %}<div class="muted" style="font-size:12px;margin-top:2px;white-space:pre-line;">📍 {{ o.site_address }}</div>{% endif %}
       </td>
       <td class="right">£{{ "%.2f"|format(o.total) }}</td>
-      <td><span class="pill pill-{{ o.status|lower|replace(' ', '-') }}">{{ o.status }}</span></td>
+      {% set delivered = o.status == 'Confirmed' and (o.deliveries | selectattr('status', 'equalto', 'Delivered') | list | length) > 0 %}
+      <td>{% if delivered %}<span class="pill pill-delivered">Delivered</span>{% else %}<span class="pill pill-{{ o.status|lower|replace(' ', '-') }}">{{ o.status }}</span>{% endif %}</td>
       <td>
-        {% if o.status == 'Confirmed' %}
+        {% if delivered %}
+          <span class="btn btn-small" style="background:#E7F3ED;color:var(--green);border:1px solid #BEE3CE;cursor:default;">Complete ✓</span>
+        {% elif o.status == 'Confirmed' %}
           <form method="post" action="/orders/{{ o.order_id }}/allocate" class="toggle-form">
             <input type="hidden" name="allocate" value="{{ 'false' if o.allocate_stock else 'true' }}">
             <button class="btn btn-small {{ 'btn-primary' if o.allocate_stock else 'btn-outline' }}" type="submit">
