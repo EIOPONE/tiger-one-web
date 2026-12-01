@@ -14,6 +14,8 @@
   <div class="kpi"><div class="num" id="kpi-low-stock" style="color:{{ '#B42318' if summary.low_stock else '#17191C' }};">{{ summary.low_stock }}</div><div class="label">Materials at/under reorder</div></div>
 </div>
 
+{% include "_calendar.html" %}
+
 <div class="card">
   <h2>Today's jobs — {{ today_label }}</h2>
   <div id="jobs-today-wrap">

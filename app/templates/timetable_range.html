@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% block title %}Timetable — Tiger One{% endblock %}
+{% block body_class %}wide-page{% endblock %}
+{% block page_title %}Timetable{% endblock %}
+{% block page_subtitle %}{{ 'Each driver across the week.' if view == 'week' else 'The whole month at a glance.' }} Click a day to open it and schedule jobs.{% endblock %}
+{% block page_actions %}
+<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+  <span style="display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;">
+    <a class="btn btn-small btn-outline" style="border-radius:0;border:0;" href="/timetable?board_date={{ board_date }}">Day</a>
+    <a class="btn btn-small {{ 'btn-primary' if view == 'week' else 'btn-outline' }}" style="border-radius:0;border:0;" href="/timetable/range?view=week&board_date={{ board_date }}">Week</a>
+    <a class="btn btn-small {{ 'btn-primary' if view == 'month' else 'btn-outline' }}" style="border-radius:0;border:0;" href="/timetable/range?view=month&board_date={{ board_date }}">Month</a>
+  </span>
+  <a class="btn btn-outline btn-small" href="/timetable/range?view={{ view }}&board_date={{ prev }}">‹</a>
+  <strong style="min-width:150px;text-align:center;">{{ title }}</strong>
+  <a class="btn btn-outline btn-small" href="/timetable/range?view={{ view }}&board_date={{ next }}">›</a>
+  <a class="btn btn-outline btn-small" href="/timetable/range?view={{ view }}">Today</a>
+</div>
+{% endblock %}
+{% block content %}
+<style>
+  .rg-scroll { overflow-x: auto; }
+  .rg { border-collapse: separate; border-spacing: 4px; width: 100%; table-layout: fixed; min-width: 760px; }
+  .rg th { font-size: 12px; color: var(--muted); font-weight: 700; text-align: left; padding: 4px 6px; }
+  .rg th.today a, .rg th a { color: inherit; text-decoration: none; }
+  .rg th.today { color: var(--orange-dark); }
+  .rg td { vertical-align: top; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 6px; }
+  .rg td.rowhead { background: transparent; border: 0; font-weight: 700; font-size: 13px; width: 110px; }
+  .rg td.other { opacity: .45; }
+  .rg td.today { border-color: var(--orange); }
+  .chip { display: block; font-size: 12px; line-height: 1.3; padding: 4px 6px; border-radius: 6px; margin-bottom: 4px; background: #E7F0FA; color: #17406B; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-decoration: none; }
+  .chip.task { background: #F1ECFA; color: #4A2F7C; }
+  .chip.wait { background: #FFF0E7; color: var(--orange-dark); }
+  .chip.done { background: #E7F3ED; color: var(--green); }
+  .chip b { font-weight: 700; }
+  .daynum { font-size: 12px; font-weight: 700; color: var(--muted); display: block; margin-bottom: 4px; text-decoration: none; }
+  .more { font-size: 11px; color: var(--muted); }
+  .rg td.month { height: 118px; }
+</style>
+
+<div class="card rg-scroll">
+{% macro job_chip(j) %}
+  <a class="chip {{ 'done' if j.status == 'Delivered' }} {{ 'wait' if j.start_minutes is none }}" href="/timetable?board_date={{ j.scheduled_date.isoformat() }}" title="{{ j.order.order_number }} · {{ j.order.customer.display_name }} · {{ j.order.project }}">
+    <b>{% if j.start_minutes is not none %}{{ fmt(j.start_minutes) }}{% else %}no time{% endif %}</b> {{ j.order.customer.display_name }}
+  </a>
+{% endmacro %}
+
+{% if view == 'week' %}
+<table class="rg">
+  <tr><th></th>{% for d in days %}<th class="{{ 'today' if d == today }}"><a href="/timetable?board_date={{ d.isoformat() }}">{{ d.strftime('%a %d') }}</a></th>{% endfor %}</tr>
+  {% for drv in drivers %}
+  <tr>
+    <td class="rowhead">{{ drv.full_name }}</td>
+    {% for d in days %}
+    <td class="{{ 'today' if d == today }}">
+      {% for j in by_day[d].jobs if j.driver_user_id == drv.user_id %}{{ job_chip(j) }}{% endfor %}
+      {% for t in by_day[d].tasks if t.driver_user_id == drv.user_id %}<a class="chip task" href="/timetable?board_date={{ d.isoformat() }}" title="{{ t.title }}"><b>{{ fmt(t.start_minutes) }}</b> {{ t.title }}</a>{% endfor %}
+    </td>
+    {% endfor %}
+  </tr>
+  {% endfor %}
+  <tr>
+    <td class="rowhead" style="color:var(--orange-dark);">Needs a driver</td>
+    {% for d in days %}
+    <td class="{{ 'today' if d == today }}">
+      {% for j in by_day[d].jobs if not j.driver_user_id %}{{ job_chip(j) }}{% endfor %}
+      {% for o in by_day[d].unscheduled %}<a class="chip wait" href="/timetable?board_date={{ d.isoformat() }}" title="Confirmed order, not scheduled yet">{{ o.order_number }} · {{ o.customer.display_name }}</a>{% endfor %}
+    </td>
+    {% endfor %}
+  </tr>
+</table>
+{% else %}
+<table class="rg">
+  <tr>{% for n in ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'] %}<th>{{ n }}</th>{% endfor %}</tr>
+  {% for week in days | batch(7) %}
+  <tr>
+    {% for d in week %}
+    {% set b = by_day[d] %}
+    <td class="month {{ 'other' if d.month != month }} {{ 'today' if d == today }}">
+      <a class="daynum" href="/timetable?board_date={{ d.isoformat() }}">{{ d.day }}</a>
+      {% set items = b.jobs + b.tasks %}
+      {% for j in b.jobs[:3] %}{{ job_chip(j) }}{% endfor %}
+      {% set room = 3 - (b.jobs[:3] | length) %}
+      {% for t in b.tasks[:room] %}<a class="chip task" href="/timetable?board_date={{ d.isoformat() }}">{{ t.title }}</a>{% endfor %}
+      {% if b.unscheduled %}<a class="chip wait" href="/timetable?board_date={{ d.isoformat() }}">{{ b.unscheduled | length }} to schedule</a>{% endif %}
+      {% if items | length > 3 %}<span class="more">+{{ items | length - 3 }} more</span>{% endif %}
+    </td>
+    {% endfor %}
+  </tr>
+  {% endfor %}
+</table>
+{% endif %}
+</div>
+{% endblock %}

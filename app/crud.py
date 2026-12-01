@@ -1239,6 +1239,46 @@ def deliveries_for_date(db: Session, for_date) -> list[models.Delivery]:
     ))
 
 
+def deliveries_between(db: Session, start, end) -> list[models.Delivery]:
+    """Non-cancelled deliveries scheduled from start to end inclusive (week/month views)."""
+    return list(db.scalars(
+        select(models.Delivery)
+        .where(models.Delivery.scheduled_date >= start, models.Delivery.scheduled_date <= end,
+               models.Delivery.status != "Cancelled")
+        .order_by(models.Delivery.scheduled_date, models.Delivery.start_minutes, models.Delivery.delivery_id)
+    ))
+
+
+def entries_between(db: Session, start, end) -> list[models.ScheduleEntry]:
+    return list(db.scalars(
+        select(models.ScheduleEntry)
+        .where(models.ScheduleEntry.entry_date >= start, models.ScheduleEntry.entry_date <= end)
+        .order_by(models.ScheduleEntry.entry_date, models.ScheduleEntry.start_minutes)
+    ))
+
+
+def unscheduled_confirmed_orders_between(db: Session, start, end) -> list[models.Order]:
+    """Confirmed orders due in the range that have no delivery yet (dates are stored as ISO text)."""
+    return list(db.scalars(
+        select(models.Order)
+        .where(models.Order.status == "Confirmed",
+               models.Order.requested_date >= start.isoformat(), models.Order.requested_date <= end.isoformat())
+        .where(~models.Order.deliveries.any())
+        .order_by(models.Order.requested_date, models.Order.order_number)
+    ))
+
+
+def range_for_view(view: str, anchor) -> tuple:
+    """(first_day, last_day) shown for a week (Mon-Sun) or month (whole Mon-Sun weeks) view."""
+    if view == "month":
+        first = anchor.replace(day=1)
+        nxt = (first.replace(day=28) + timedelta(days=4)).replace(day=1)
+        last = nxt - timedelta(days=1)
+        return first - timedelta(days=first.weekday()), last + timedelta(days=6 - last.weekday())
+    monday = anchor - timedelta(days=anchor.weekday())
+    return monday, monday + timedelta(days=6)
+
+
 # --- timetable (15-minute appointment-style day view) -----------------------------------
 
 TIMETABLE_START_MIN = 8 * 60    # 08:00
@@ -1558,21 +1598,130 @@ def record_ping(db: Session, delivery: models.Delivery, latitude: float, longitu
     db.flush()
 
 
+EXTRA_WORK_TERMS = (
+    "I confirm the extra work/materials listed above were not priced or agreed in advance, that I accept them, "
+    "and that I agree to Tiger Concrete Ltd's Terms and Conditions. By signing I agree to make immediate "
+    "payment for the extra work."
+)
+
+
+def add_extra_work(db: Session, delivery: models.Delivery, description: str, quantity, unit: str,
+                   amount, added_by: str) -> models.ExtraWork:
+    if delivery.status in ("Delivered", "Cancelled"):
+        raise ValueError("This delivery is already closed")
+    description = (description or "").strip()
+    if not description:
+        raise ValueError("Describe the extra work")
+    if len(description) > 300:
+        raise ValueError("Keep the description under 300 characters")
+
+    def _num(value, label, maximum):
+        if value in (None, ""):
+            return None
+        try:
+            number = Decimal(str(value))
+        except Exception:
+            raise ValueError(f"{label} must be a number")
+        if number < 0 or number > maximum:
+            raise ValueError(f"{label} is out of range")
+        return number
+
+    row = models.ExtraWork(
+        delivery_id=delivery.delivery_id, order_id=delivery.order_id, description=description,
+        quantity=_num(quantity, "Quantity", 100000), unit=(unit or "").strip()[:20],
+        amount=_num(amount, "Amount", 1000000), added_by=added_by,
+    )
+    db.add(row)
+    db.flush()
+    db.expire(delivery, ["extras"])
+    return row
+
+
+def remove_extra_work(db: Session, delivery: models.Delivery, extra_id: int) -> None:
+    row = db.get(models.ExtraWork, extra_id)
+    if not row or row.delivery_id != delivery.delivery_id:
+        raise ValueError("Extra work not found")
+    if row.accepted_at or delivery.status == "Delivered":
+        raise ValueError("The customer has already accepted this")
+    db.delete(row)
+    db.flush()
+    db.expire(delivery, ["extras"])
+
+
+def pending_extra_work(delivery: models.Delivery) -> list[models.ExtraWork]:
+    return [e for e in delivery.extras if not e.accepted_at]
+
+
+def open_extra_work(db: Session) -> list[models.ExtraWork]:
+    """Accepted by the customer, not yet dealt with by the office."""
+    return list(db.scalars(select(models.ExtraWork).where(
+        models.ExtraWork.accepted_at.is_not(None), models.ExtraWork.acknowledged_at.is_(None)
+    ).order_by(models.ExtraWork.accepted_at.desc())))
+
+
+def recent_acknowledged_extra_work(db: Session, limit: int = 20) -> list[models.ExtraWork]:
+    return list(db.scalars(select(models.ExtraWork).where(models.ExtraWork.acknowledged_at.is_not(None))
+                           .order_by(models.ExtraWork.acknowledged_at.desc()).limit(limit)))
+
+
+def acknowledge_extra_work(db: Session, extra_id: int, by: str) -> None:
+    row = db.get(models.ExtraWork, extra_id)
+    if row and row.accepted_at and not row.acknowledged_at:
+        row.acknowledged_at = datetime.now(timezone.utc)
+        row.acknowledged_by = by
+        db.flush()
+
+
 def record_pod(
     db: Session, delivery: models.Delivery, signed_by: str,
     signature_path: str, photo_path: str, latitude: float | None, longitude: float | None,
+    accepted_extras: bool = False,
 ) -> models.Delivery:
+    pending = pending_extra_work(delivery)
+    if pending and not accepted_extras:
+        raise ValueError("The customer must accept the extra work before signing")
+    now = datetime.now(timezone.utc)
+    for extra in pending:
+        extra.accepted_at = now
+        extra.accepted_by = signed_by
+        extra.terms_text = EXTRA_WORK_TERMS
     delivery.pod_signed_by = signed_by
     delivery.pod_signature_path = signature_path
     delivery.pod_photo_path = photo_path
-    delivery.pod_signed_at = datetime.now(timezone.utc)
+    delivery.pod_signed_at = now
     delivery.pod_latitude = latitude
     delivery.pod_longitude = longitude
     delivery.status = "Delivered"
     db.flush()
+    extra_note = ""
+    if pending:
+        total = sum((e.amount or 0) for e in pending)
+        extra_note = f" · EXTRA WORK accepted ({len(pending)} item{'s' if len(pending) != 1 else ''}" + (f", £{total:.2f} ex VAT" if total else ", price to confirm") + ")"
     notify_office(db, f"Delivered — {delivery.order.order_number}",
-                  f"{delivery.order.customer.display_name} · signed by {signed_by}", "/orders")
+                  f"{delivery.order.customer.display_name} · signed by {signed_by}{extra_note}", "/drop-updates" if pending else "/orders")
     return delivery
+
+
+# --- Google Calendar connection ---------------------------------------------------------------
+
+def get_google_connection(db: Session, user_id: int) -> models.GoogleConnection | None:
+    return db.get(models.GoogleConnection, user_id)
+
+
+def save_google_connection(db: Session, user_id: int, refresh_token: str, email: str) -> None:
+    conn = db.get(models.GoogleConnection, user_id)
+    if conn:
+        conn.refresh_token, conn.email = refresh_token, email
+    else:
+        db.add(models.GoogleConnection(user_id=user_id, refresh_token=refresh_token, email=email))
+    db.flush()
+
+
+def delete_google_connection(db: Session, user_id: int) -> None:
+    conn = db.get(models.GoogleConnection, user_id)
+    if conn:
+        db.delete(conn)
+        db.flush()
 
 
 # --- office <-> driver messages -------------------------------------------------------------
@@ -2205,7 +2354,6 @@ def start_activity(
 def clock_out(db: Session, driver_user_id: int) -> models.TimeEntry | None:
     """Ends whatever the driver's currently clocked into, with nothing new
     started. Harmless no-op if nothing was open."""
-    stop_driving(db, driver_user_id)  # finishing the shift ends any driving too
     active = get_active_time_entry(db, driver_user_id)
     if active:
         active.ended_at = datetime.now(timezone.utc)
@@ -2213,7 +2361,7 @@ def clock_out(db: Session, driver_user_id: int) -> models.TimeEntry | None:
     return active
 
 
-# --- driving sessions + the PIN kiosk ----------------------------------------------------
+# --- the PIN kiosk (scan the QR at base, tap your name, enter your PIN) ----------------------------------------------------
 
 KIOSK_MAX_ATTEMPTS = 5
 KIOSK_LOCK_SECONDS = 60
@@ -2243,95 +2391,9 @@ def verify_kiosk_pin(db: Session, driver_user_id: int, pin: str) -> models.AppUs
     return driver
 
 
-def active_driving_session(db: Session, driver_user_id: int) -> models.DrivingSession | None:
-    return db.scalar(
-        select(models.DrivingSession)
-        .where(models.DrivingSession.driver_user_id == driver_user_id, models.DrivingSession.ended_at.is_(None))
-    )
-
-
-def start_driving(db: Session, driver_user_id: int, vehicle_id: int | None = None) -> models.DrivingSession:
-    """Starts a driving session — only possible while clocked in, and
-    hands the vehicle over if someone else was still marked as driving it."""
-    if not get_active_time_entry(db, driver_user_id):
-        raise ValueError("Clock in first")
-    stop_driving(db, driver_user_id)
-    now = datetime.now(timezone.utc)
-    if vehicle_id:
-        for other in db.scalars(select(models.DrivingSession).where(
-            models.DrivingSession.vehicle_id == vehicle_id, models.DrivingSession.ended_at.is_(None),
-        )):
-            other.ended_at = now
-    session = models.DrivingSession(driver_user_id=driver_user_id, vehicle_id=vehicle_id or None)
-    db.add(session)
-    db.flush()
-    return session
-
-
-def stop_driving(db: Session, driver_user_id: int) -> models.DrivingSession | None:
-    session = active_driving_session(db, driver_user_id)
-    if session:
-        session.ended_at = datetime.now(timezone.utc)
-        db.flush()
-    return session
-
-
-def driving_hours_today(db: Session, driver_user_id: int) -> float:
-    """Total tracked driving so far today (including a session still running)."""
-    day_start = datetime.combine(datetime.now(timezone.utc).date(), dt_time.min, tzinfo=timezone.utc)
-    now = datetime.now(timezone.utc)
-    total = timedelta()
-    for s in db.scalars(select(models.DrivingSession).where(
-        models.DrivingSession.driver_user_id == driver_user_id, models.DrivingSession.started_at >= day_start,
-    )):
-        started = s.started_at if s.started_at.tzinfo else s.started_at.replace(tzinfo=timezone.utc)
-        ended = s.ended_at
-        if ended is not None and not ended.tzinfo:
-            ended = ended.replace(tzinfo=timezone.utc)
-        total += (ended or now) - started
-    return round(total.total_seconds() / 3600, 2)
-
-
 def driver_kiosk_states(db: Session) -> dict:
-    """{driver_id: 'out' | 'on_shift' | 'driving'} for the kiosk name grid."""
-    states = {}
-    for d in list_drivers(db):
-        if active_driving_session(db, d.user_id):
-            states[d.user_id] = "driving"
-        elif get_active_time_entry(db, d.user_id):
-            states[d.user_id] = "on_shift"
-        else:
-            states[d.user_id] = "out"
-    return states
-
-
-def driver_tacho_hours_today(db: Session, driver_user_id: int) -> float | None:
-    """The tacho figure already saved for today, if any (used to pre-fill)."""
-    record = db.scalar(select(models.TachographRecord).where(
-        models.TachographRecord.driver_user_id == driver_user_id,
-        models.TachographRecord.record_date == datetime.now(timezone.utc).date(),
-    ))
-    return float(record.driving_hours) if record else None
-
-
-def driver_has_entered_tacho_today(db: Session, driver_user_id: int) -> bool:
-    today = datetime.now(timezone.utc).date()
-    return db.scalar(
-        select(func.count()).select_from(models.TachographRecord).where(
-            models.TachographRecord.driver_user_id == driver_user_id,
-            models.TachographRecord.record_date == today,
-        )
-    ) > 0
-
-
-def finish_work(db: Session, driver_user_id: int, driving_hours) -> models.TimeEntry | None:
-    """The end-of-day 'scan off' action — records today's tachograph
-    driving hours (self-reported by the driver, same table an office
-    correction would later update) and clocks out in one action. This is
-    the enforcement point: there's no clock_out path that skips entering
-    driving hours, since a driver can't reach this without providing them."""
-    save_tachograph_record(db, driver_user_id, datetime.now(timezone.utc).date(), driving_hours, "driver (self-reported)")
-    return clock_out(db, driver_user_id)
+    """{driver_id: 'out' | 'on_shift'} for the clocking page's name grid."""
+    return {d.user_id: ("on_shift" if get_active_time_entry(db, d.user_id) else "out") for d in list_drivers(db)}
 
 
 def add_manual_time_entry(
@@ -2413,11 +2475,9 @@ def list_all_drivers_time_status(db: Session) -> list[dict]:
     result = []
     for driver in drivers:
         active = get_active_time_entry(db, driver.user_id)
-        driving = active_driving_session(db, driver.user_id)
         result.append({
             "driver": driver, "active_entry": active,
             "since": active.started_at if active else None,
-            "driving": driving,
         })
     return result
 

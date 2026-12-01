@@ -92,6 +92,11 @@ def generate_pod_pdf(delivery: models.Delivery, upload_dir: Path, logo_path: Pat
     field("Project", order.project)
     field("Delivered", "; ".join(f"{float(i.quantity):g} {i.unit} {i.description}" for i in order.items))
     field("Site address", order.site_address)
+    if delivery.extras:
+        field("Extra work accepted by customer", "; ".join(
+            e.description + (f" ({float(e.quantity):g} {e.unit})" if e.quantity is not None else "")
+            + (f" £{float(e.amount):.2f} ex VAT" if e.amount is not None else "")
+            for e in delivery.extras if e.accepted_at))
     field("Driver / vehicle", f"{delivery.driver_name} · {delivery.vehicle}".strip(" ·"))
     field("Signed by", delivery.pod_signed_by)
     field("Signed at", delivery.pod_signed_at.strftime("%d %B %Y, %H:%M UTC") if delivery.pod_signed_at else "—")

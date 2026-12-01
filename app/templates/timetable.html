@@ -5,6 +5,11 @@
 {% block page_subtitle %}Each driver's day in 15-minute blocks. Drag a job from the left into a slot (new jobs start at 2 hours), drag a job to move it, or drag its bottom edge to shorten or stretch it. Click an empty slot to add yard work, maintenance or any other task.{% endblock %}
 {% block page_actions %}
 <div style="display:flex;gap:6px;align-items:center;flex-wrap:nowrap;white-space:nowrap;">
+  <span style="display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;">
+    <a class="btn btn-small btn-primary" style="border-radius:0;">Day</a>
+    <a class="btn btn-small btn-outline" style="border-radius:0;border:0;" href="/timetable/range?view=week&board_date={{ board_date }}">Week</a>
+    <a class="btn btn-small btn-outline" style="border-radius:0;border:0;" href="/timetable/range?view=month&board_date={{ board_date }}">Month</a>
+  </span>
   <button type="button" class="btn btn-outline btn-small" onclick="shiftDay(-1)">‹</button>
   <input type="date" id="board-date" value="{{ board_date }}" onchange="goToDate(this.value)" style="width:auto;">
   <button type="button" class="btn btn-outline btn-small" onclick="shiftDay(1)">›</button>

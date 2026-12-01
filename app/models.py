@@ -371,12 +371,39 @@ class Delivery(Base):
     driver_user = relationship("AppUser")
     vehicle_ref = relationship("Vehicle")
     pings = relationship("LocationPing", cascade="all, delete-orphan", backref="delivery")
+    extras = relationship("ExtraWork", cascade="all, delete-orphan", back_populates="delivery", order_by="ExtraWork.extra_id")
 
     __table_args__ = (
         CheckConstraint(
             "status IN ('Scheduled','En Route','Delivered','Cancelled')", name="ck_delivery_status"
         ),
     )
+
+
+class ExtraWork(Base):
+    """Work/materials not on the order and not agreed in advance. The driver
+    records it on site; the customer must tick to accept it (with the terms,
+    incl. immediate payment) before they can sign off the delivery. The terms
+    wording shown at acceptance is stored with the row as the paper trail."""
+    __tablename__ = "extra_work"
+
+    extra_id = Column(Integer, primary_key=True)
+    delivery_id = Column(Integer, ForeignKey("deliveries.delivery_id", ondelete="CASCADE"), nullable=False)
+    order_id = Column(Integer, ForeignKey("orders.order_id", ondelete="CASCADE"), nullable=False)
+    description = Column(String, nullable=False)
+    quantity = Column(Numeric(14, 3), nullable=True)
+    unit = Column(String, nullable=False, default="")
+    amount = Column(Numeric(14, 2), nullable=True)   # ex VAT, if a price was agreed on site; NULL = office to price
+    added_by = Column(String, nullable=False, default="")
+    created_at = Column(DateTime, nullable=False, server_default=func.now())
+    accepted_at = Column(DateTime, nullable=True)
+    accepted_by = Column(String, nullable=False, default="")
+    terms_text = Column(String, nullable=False, default="")
+    acknowledged_at = Column(DateTime, nullable=True)   # office has dealt with it (taken payment / invoiced)
+    acknowledged_by = Column(String, nullable=False, default="")
+
+    delivery = relationship("Delivery", back_populates="extras")
+    order = relationship("Order")
 
 
 class OrderAdjustment(Base):
@@ -496,6 +523,16 @@ class Vehicle(Base):
     created_at = Column(DateTime, nullable=False, server_default=func.now())
 
 
+class GoogleConnection(Base):
+    """An office user's link to their Google account (calendar, read-only)."""
+    __tablename__ = "google_connections"
+
+    user_id = Column(Integer, ForeignKey("app_users.user_id", ondelete="CASCADE"), primary_key=True)
+    refresh_token = Column(String, nullable=False)
+    email = Column(String, nullable=False, default="")
+    connected_at = Column(DateTime, nullable=False, server_default=func.now())
+
+
 class PushSubscription(Base):
     """A driver's browser push subscription — one row per device/browser
     they've tapped 'Enable job alerts' on (the same driver can have more
@@ -603,24 +640,6 @@ class TimeEntry(Base):
             "activity_type IN ('On Shift','Driving','Yard Work','Break','Other')", name="ck_time_entry_activity_type"
         ),
     )
-
-
-class DrivingSession(Base):
-    """A stretch of actual driving inside a driver's shift, started/stopped
-    by tapping name + PIN on the base tablet. Kept separate from TimeEntry
-    on purpose: the driver stays clocked in (On Shift) the whole time, so
-    the timesheet's working hours are unaffected, and driving time is
-    layered on top of it — giving both working time and driving time."""
-    __tablename__ = "driving_sessions"
-
-    session_id = Column(Integer, primary_key=True)
-    driver_user_id = Column(Integer, ForeignKey("app_users.user_id"), nullable=False)
-    vehicle_id = Column(Integer, ForeignKey("vehicles.vehicle_id"), nullable=True)
-    started_at = Column(DateTime, nullable=False, server_default=func.now())
-    ended_at = Column(DateTime, nullable=True)  # NULL while still driving
-
-    driver = relationship("AppUser")
-    vehicle = relationship("Vehicle")
 
 
 class TachographRecord(Base):

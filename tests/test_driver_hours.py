@@ -182,54 +182,6 @@ def test_tachograph_records_are_per_driver(db):
     assert len(crud.tachograph_records_for_driver(db, sam.user_id, "2026-09-01", "2026-09-01")) == 0
 
 
-def test_finish_work_records_driving_hours_and_clocks_out(db):
-    """The core new behaviour: finishing work in one action both saves
-    today's self-reported driving hours and clocks the driver out."""
-    from decimal import Decimal
-    driver = crud.create_driver(db, "Dan Driver", "dan", "4821")
-    db.commit()
-    crud.start_activity(db, driver.user_id, "On Shift")
-    db.commit()
-    assert crud.get_active_time_entry(db, driver.user_id) is not None
-
-    crud.finish_work(db, driver.user_id, Decimal("4.0"))
-    db.commit()
-
-    assert crud.get_active_time_entry(db, driver.user_id) is None  # clocked out
-    assert crud.driver_has_entered_tacho_today(db, driver.user_id) is True
-    today_records = crud.tachograph_records_for_driver(
-        db, driver.user_id, datetime.now(timezone.utc).date().isoformat(), datetime.now(timezone.utc).date().isoformat(),
-    )
-    assert today_records[0].driving_hours == Decimal("4.00")
-    assert today_records[0].entered_by == "driver (self-reported)"
-
-
-def test_driver_has_entered_tacho_today_before_and_after(db):
-    driver = crud.create_driver(db, "Dan Driver", "dan", "4821")
-    db.commit()
-    assert crud.driver_has_entered_tacho_today(db, driver.user_id) is False
-
-    from decimal import Decimal
-    crud.finish_work(db, driver.user_id, Decimal("0"))
-    db.commit()
-    assert crud.driver_has_entered_tacho_today(db, driver.user_id) is True
-
-
-def test_finish_work_allows_zero_driving_hours(db):
-    """A pure yard-work day with no driving at all — 0 must be accepted,
-    not treated as 'no answer given'."""
-    from decimal import Decimal
-    driver = crud.create_driver(db, "Dan Driver", "dan", "4821")
-    db.commit()
-    crud.start_activity(db, driver.user_id, "On Shift")
-    db.commit()
-
-    crud.finish_work(db, driver.user_id, Decimal("0"))
-    db.commit()
-    assert crud.get_active_time_entry(db, driver.user_id) is None
-    assert crud.driver_has_entered_tacho_today(db, driver.user_id) is True
-
-
 def test_shift_hours_summary_uses_on_shift_bucket(db):
     """The simplified QR flow only ever creates 'On Shift' entries now —
     confirms the total shows up under that bucket for the timesheet KPI."""
@@ -239,7 +191,7 @@ def test_shift_hours_summary_uses_on_shift_bucket(db):
     entry = crud.start_activity(db, driver.user_id, "On Shift")
     entry.started_at = datetime.now(timezone.utc) - timedelta(hours=9, minutes=30)
     db.commit()
-    crud.finish_work(db, driver.user_id, Decimal("4.0"))
+    crud.clock_out(db, driver.user_id)
     db.commit()
 
     entries = crud.time_entries_for_driver(db, driver.user_id,

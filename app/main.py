@@ -2,13 +2,15 @@ from __future__ import annotations
 
 import os
 import asyncio
+import json
 import io
 import uuid
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Optional
 
+import requests
 from fastapi import Body, Depends, FastAPI, Form, HTTPException, Request, UploadFile, File
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, FileResponse, Response
 from fastapi.templating import Jinja2Templates
@@ -21,6 +23,7 @@ from . import crud, models
 from . import pod_pdf, xero_client, report_pdf, quote_pdf, timesheet_pdf
 from . import tz
 from . import push_client
+from . import google_client
 from .database import get_session, init_db
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -308,7 +311,85 @@ def dashboard_page(request: Request, db: Session = Depends(db_dependency)):
         "user": user, "active": "dashboard", "summary": crud.database_summary(db),
         "jobs_today": crud.todays_jobs(db, today),
         "today_label": datetime.now().strftime("%A %d %B %Y"),
+        "google_configured": google_client.is_configured(),
+        "google_connected": crud.get_google_connection(db, user.user_id) is not None,
+        "calendar_flash": request.query_params.get("calendar", ""),
     })
+
+
+# --- Google Calendar on the Home screen -------------------------------------------------
+
+def _google_redirect_uri(request: Request) -> str:
+    configured = os.environ.get("GOOGLE_REDIRECT_URI", "").strip()
+    if configured:
+        return configured
+    base = str(request.base_url).rstrip("/")
+    if base.startswith("http://") and not any(h in base for h in ("localhost", "127.0.0.1")):
+        base = "https://" + base[len("http://"):]
+    return base + "/google/callback"
+
+
+@app.get("/google/connect")
+def google_connect(request: Request, db: Session = Depends(db_dependency)):
+    user = require_office_user(request, db)
+    if isinstance(user, RedirectResponse):
+        return user
+    if not google_client.is_configured():
+        return RedirectResponse("/?calendar=not_configured", status_code=303)
+    state = URLSafeSerializer(SECRET_KEY, salt="google-oauth-state").dumps({"u": user.user_id})
+    return RedirectResponse(google_client.auth_url(state, _google_redirect_uri(request)), status_code=303)
+
+
+@app.get("/google/callback")
+def google_callback(request: Request, code: str = "", state: str = "", error: str = "",
+                    db: Session = Depends(db_dependency)):
+    user = require_office_user(request, db)
+    if isinstance(user, RedirectResponse):
+        return user
+    try:
+        data = URLSafeSerializer(SECRET_KEY, salt="google-oauth-state").loads(state)
+        if data.get("u") != user.user_id:
+            raise BadSignature("wrong user")
+    except BadSignature:
+        return RedirectResponse("/?calendar=failed", status_code=303)
+    if error or not code:
+        return RedirectResponse("/?calendar=denied", status_code=303)
+    try:
+        tokens = google_client.exchange_code(code, _google_redirect_uri(request))
+    except ValueError:
+        return RedirectResponse("/?calendar=failed", status_code=303)
+    crud.save_google_connection(db, user.user_id, tokens["refresh_token"], tokens.get("email", ""))
+    return RedirectResponse("/?calendar=connected", status_code=303)
+
+
+@app.post("/google/disconnect")
+def google_disconnect(request: Request, db: Session = Depends(db_dependency)):
+    user = require_office_user(request, db)
+    if isinstance(user, RedirectResponse):
+        return user
+    crud.delete_google_connection(db, user.user_id)
+    return RedirectResponse("/", status_code=303)
+
+
+@app.get("/api/calendar/events")
+def calendar_events(request: Request, start: str, end: str, db: Session = Depends(db_dependency)):
+    """Events for the Home calendar (RFC3339 start/end of the visible range)."""
+    user = require_office_user(request, db)
+    if isinstance(user, RedirectResponse):
+        return JSONResponse({"state": "login"}, status_code=401)
+    if not google_client.is_configured():
+        return {"state": "not_configured"}
+    conn = crud.get_google_connection(db, user.user_id)
+    if not conn:
+        return {"state": "not_connected"}
+    try:
+        data = google_client.fetch_calendar(conn.refresh_token, start, end)
+    except google_client.GoogleAuthError:
+        crud.delete_google_connection(db, user.user_id)
+        return {"state": "not_connected", "expired": True}
+    except (ConnectionError, requests.RequestException):
+        return JSONResponse({"state": "error"}, status_code=502)
+    return {"state": "ok", "email": conn.email, **data}
 
 
 @app.get("/api/dashboard/live")
@@ -825,6 +906,45 @@ def timetable_page(request: Request, board_date: str = "", db: Session = Depends
         "entry_categories": crud.ENTRY_CATEGORIES,
         "day_start": crud.TIMETABLE_START_MIN, "day_end": crud.TIMETABLE_END_MIN,
         "slot": crud.TIMETABLE_SLOT_MIN, "default_minutes": crud.DEFAULT_JOB_MINUTES,
+        "fmt": crud.fmt_minutes,
+    })
+
+
+@app.get("/timetable/range", response_class=HTMLResponse)
+def timetable_range_page(request: Request, view: str = "week", board_date: str = "",
+                         db: Session = Depends(db_dependency)):
+    """Read-only week / month overview of the timetable; clicking a day opens the day view."""
+    user = require_office_user(request, db)
+    if isinstance(user, RedirectResponse):
+        return user
+    view = "month" if view == "month" else "week"
+    try:
+        anchor = date.fromisoformat(board_date) if board_date else date.today()
+    except ValueError:
+        anchor = date.today()
+    first, last = crud.range_for_view(view, anchor)
+    days = [first + timedelta(days=i) for i in range((last - first).days + 1)]
+    by_day: dict = {d: {"jobs": [], "tasks": [], "unscheduled": []} for d in days}
+    for dl in crud.deliveries_between(db, first, last):
+        by_day[dl.scheduled_date]["jobs"].append(dl)
+    for e in crud.entries_between(db, first, last):
+        by_day[e.entry_date]["tasks"].append(e)
+    for o in crud.unscheduled_confirmed_orders_between(db, first, last):
+        try:
+            by_day[date.fromisoformat(o.requested_date)]["unscheduled"].append(o)
+        except (KeyError, ValueError):
+            pass
+    if view == "month":
+        shift_prev = (anchor.replace(day=1) - timedelta(days=1)).replace(day=1)
+        shift_next = (anchor.replace(day=28) + timedelta(days=4)).replace(day=1)
+        title = anchor.strftime("%B %Y")
+    else:
+        shift_prev, shift_next = anchor - timedelta(days=7), anchor + timedelta(days=7)
+        title = f"{first.strftime('%d %b')} – {last.strftime('%d %b %Y')}"
+    return templates.TemplateResponse(request, "timetable_range.html", {
+        "user": user, "active": "kanban", "view": view, "board_date": anchor.isoformat(),
+        "days": days, "by_day": by_day, "drivers": crud.list_drivers(db), "today": date.today(),
+        "month": anchor.month, "title": title, "prev": shift_prev.isoformat(), "next": shift_next.isoformat(),
         "fmt": crud.fmt_minutes,
     })
 
@@ -1730,6 +1850,7 @@ def drop_updates_page(request: Request, db: Session = Depends(db_dependency)):
         "open_items": crud.open_adjustments(db),
         "done_items": crud.recent_acknowledged_adjustments(db),
         "diff": crud.adjustment_difference,
+        "extra_open": crud.open_extra_work(db), "extra_done": crud.recent_acknowledged_extra_work(db),
     })
 
 
@@ -1914,45 +2035,21 @@ def driver_dashboard(request: Request, db: Session = Depends(db_dependency)):
     user = get_user_or_none(request, db)
     if not user:
         return RedirectResponse("/driver/login", status_code=303)
-    clock_points = crud.list_clock_points(db)
+    from . import tz as _tz
+    uk_today = _tz.to_uk(datetime.now(timezone.utc)).date()
+    tomorrow = uk_today + timedelta(days=1)
+    all_jobs = crud.deliveries_for_driver(db, user.user_id)
+    all_tasks = crud.entries_for_driver(db, user.user_id, uk_today)
     return templates.TemplateResponse(request, "driver_dashboard.html", {
-        "user": user, "jobs": crud.deliveries_for_driver(db, user.user_id),
+        "user": user, "jobs": all_jobs,
+        "now_jobs": [j for j in all_jobs if j.scheduled_date != tomorrow],
+        "tomorrow": tomorrow,
+        "tomorrow_jobs": [j for j in all_jobs if j.scheduled_date == tomorrow],
+        "tomorrow_tasks": [t for t in all_tasks if t.entry_date == tomorrow],
         "checked_in_today": crud.driver_has_checked_in_today(db, user.user_id),
-        "active_entry": crud.get_active_time_entry(db, user.user_id),
-        "first_clock_point": clock_points[0] if clock_points else None,
-        "suggested_driving_hours": round(
-            (crud.driver_tacho_hours_today(db, user.user_id) or crud.driving_hours_today(db, user.user_id)) * 4) / 4,
-        "clock_error": request.query_params.get("clock_error", ""),
         "vapid_public_key": push_client.VAPID_PUBLIC_KEY if push_client.is_configured() else "",
-        "tasks": crud.entries_for_driver(db, user.user_id, date.today()),
+        "tasks": [t for t in all_tasks if t.entry_date != tomorrow],
     })
-
-
-@app.post("/driver/clock-in")
-def driver_app_clock_in(request: Request, db: Session = Depends(db_dependency)):
-    user = get_user_or_none(request, db)
-    if not user:
-        return RedirectResponse("/driver/login", status_code=303)
-    if not crud.get_active_time_entry(db, user.user_id):
-        crud.start_activity(db, user.user_id, "On Shift", source="driver_app")
-    return RedirectResponse("/driver", status_code=303)
-
-
-@app.post("/driver/clock-out")
-def driver_app_clock_out(request: Request, driving_hours: str = Form(""), db: Session = Depends(db_dependency)):
-    """Clock off from the driver page. Same rule as the kiosk: tacho driving
-    hours are required (saved via finish_work)."""
-    user = get_user_or_none(request, db)
-    if not user:
-        return RedirectResponse("/driver/login", status_code=303)
-    try:
-        hours = Decimal(driving_hours)
-        if hours < 0 or hours > 24:
-            raise ValueError
-    except Exception:
-        return RedirectResponse("/driver?clock_error=Enter+your+tacho+driving+hours+(0-24)", status_code=303)
-    crud.finish_work(db, user.user_id, hours)
-    return RedirectResponse("/driver", status_code=303)
 
 
 # --- driver push notifications ---------------------------------------------------------
@@ -1991,14 +2088,11 @@ def driver_push_unsubscribe(request: Request, payload: dict = Body(...), db: Ses
     return JSONResponse({"ok": True})
 
 
-# --- driver hours: the always-on base tablet (tap your name + PIN) ---------------------------
-# The page lives at the clock point's secret address, so only the tablet it's
-# set up on knows it. Every action re-checks the driver's PIN server-side,
-# so the page can't be used to clock someone in without it. A driver can
-# clock in/out and start/stop driving; driving time is tracked on top of
-# the shift (see models.DrivingSession), so working time and driving time
-# are both recorded. Clock-out still needs the tacho driving hours, now
-# pre-filled with the tracked figure.
+# --- clocking in/out: scan the QR code at base, tap your name, enter your PIN ----------------
+# Clocking is ONLY possible through this page, which lives at the clock point's
+# secret address (printed as a QR code at the yard) — the driver app itself has
+# no clock in/out. Every action re-checks the driver's PIN server-side. Driving
+# hours are no longer collected here: they come from the tachograph.
 
 def _kiosk_point_or_404(db: Session, token: str) -> models.ClockPoint:
     point = crud.get_clock_point_by_token(db, token)
@@ -2009,14 +2103,7 @@ def _kiosk_point_or_404(db: Session, token: str) -> models.ClockPoint:
 
 def _kiosk_status(db: Session, driver_id: int) -> dict:
     shift = crud.get_active_time_entry(db, driver_id)
-    driving = crud.active_driving_session(db, driver_id)
-    return {
-        "state": "driving" if driving else ("on_shift" if shift else "out"),
-        "since": crud_uk_time(shift.started_at) if shift else "",
-        "driving_since": crud_uk_time(driving.started_at) if driving else "",
-        "driving_hours_today": crud.driving_hours_today(db, driver_id),
-        "tacho_prefill": crud.driver_tacho_hours_today(db, driver_id),
-    }
+    return {"state": "on_shift" if shift else "out", "since": crud_uk_time(shift.started_at) if shift else ""}
 
 
 def crud_uk_time(value) -> str:
@@ -2028,7 +2115,7 @@ def driver_clock_page(token: str, request: Request, db: Session = Depends(db_dep
     point = _kiosk_point_or_404(db, token)
     return templates.TemplateResponse(request, "driver_clock.html", {
         "user": None, "clock_point": point, "drivers": crud.list_drivers(db),
-        "states": crud.driver_kiosk_states(db), "vehicles": crud.list_vehicles(db),
+        "states": crud.driver_kiosk_states(db),
     })
 
 
@@ -2073,7 +2160,6 @@ def driver_clock_verify(token: str, driver_id: int = Form(...), pin: str = Form(
 
 @app.post("/driver/clock/{token}/action")
 def driver_clock_action(token: str, driver_id: int = Form(...), pin: str = Form(""), action: str = Form(...),
-                        vehicle_id: int = Form(0), driving_hours: str = Form(""),
                         db: Session = Depends(db_dependency)):
     point = _kiosk_point_or_404(db, token)
     try:
@@ -2084,20 +2170,10 @@ def driver_clock_action(token: str, driver_id: int = Form(...), pin: str = Form(
                 raise ValueError("You're already clocked in")
             crud.start_activity(db, driver_id, "On Shift", clock_point_id=point.clock_point_id, source="pin_kiosk")
             message = f"Clocked in — have a good one, {first}"
-        elif action == "start_driving":
-            crud.start_driving(db, driver_id, vehicle_id or None)
-            message = f"Driving started — drive safe, {first}"
-        elif action == "stop_driving":
-            crud.stop_driving(db, driver_id)
-            message = f"Driving stopped, {first} — still clocked in"
         elif action == "clock_out":
-            try:
-                hours = Decimal(driving_hours)
-            except Exception:
-                raise ValueError("Enter your driving hours from the tacho")
-            if hours < 0 or hours > 24:
-                raise ValueError("Driving hours should be between 0 and 24")
-            crud.finish_work(db, driver_id, hours)
+            if not crud.get_active_time_entry(db, driver_id):
+                raise ValueError("You're not clocked in")
+            crud.clock_out(db, driver_id)
             message = f"Clocked out — see you next time, {first}"
         else:
             raise ValueError("Unknown action")
@@ -2153,6 +2229,7 @@ def driver_page(token: str, request: Request, db: Session = Depends(db_dependenc
         raise HTTPException(status_code=404, detail="Delivery link not found")
     return templates.TemplateResponse(request, "delivery.html", {
         "delivery": delivery, "order": delivery.order, "token": token,
+        "extras_json": json.dumps([_extra_json(e) for e in delivery.extras]).replace("<", "\\u003c"), "extra_terms": crud.EXTRA_WORK_TERMS,
     })
 
 
@@ -2179,6 +2256,48 @@ def update_drop_quantities(token: str, payload: dict = Body(...), db: Session = 
     }
 
 
+@app.post("/api/deliveries/{token}/extras")
+def add_extra(token: str, payload: dict = Body(...), db: Session = Depends(db_dependency)):
+    delivery = crud.get_delivery_by_token(db, token)
+    if not delivery:
+        raise HTTPException(status_code=404, detail="Delivery link not found")
+    try:
+        crud.add_extra_work(db, delivery, str(payload.get("description") or ""), payload.get("quantity"),
+                            str(payload.get("unit") or ""), payload.get("amount"), delivery.driver_name or "Driver")
+    except ValueError as exc:
+        db.rollback()
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    return {"ok": True, "extras": [_extra_json(e) for e in delivery.extras]}
+
+
+@app.delete("/api/deliveries/{token}/extras/{extra_id}")
+def remove_extra(token: str, extra_id: int, db: Session = Depends(db_dependency)):
+    delivery = crud.get_delivery_by_token(db, token)
+    if not delivery:
+        raise HTTPException(status_code=404, detail="Delivery link not found")
+    try:
+        crud.remove_extra_work(db, delivery, extra_id)
+    except ValueError as exc:
+        db.rollback()
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    return {"ok": True, "extras": [_extra_json(e) for e in delivery.extras]}
+
+
+def _extra_json(e) -> dict:
+    return {"id": e.extra_id, "description": e.description,
+            "quantity": (f"{float(e.quantity):g}" if e.quantity is not None else ""), "unit": e.unit,
+            "amount": (f"{float(e.amount):.2f}" if e.amount is not None else ""), "accepted": bool(e.accepted_at)}
+
+
+@app.post("/drop-updates/extra/{extra_id}/acknowledge")
+def extra_acknowledge(request: Request, extra_id: int, db: Session = Depends(db_dependency)):
+    user = require_office_user(request, db)
+    if isinstance(user, RedirectResponse):
+        return user
+    crud.acknowledge_extra_work(db, extra_id, user.full_name)
+    return RedirectResponse("/drop-updates", status_code=303)
+
+
 @app.post("/api/deliveries/{token}/ping")
 def ping(token: str, latitude: float = Form(...), longitude: float = Form(...),
          db: Session = Depends(db_dependency)):
@@ -2194,11 +2313,14 @@ def submit_pod(
     token: str, signed_by: str = Form(...),
     latitude: Optional[float] = Form(None), longitude: Optional[float] = Form(None),
     signature: UploadFile = File(...), photo: Optional[UploadFile] = File(None),
+    accept_extras: str = Form(""),
     db: Session = Depends(db_dependency),
 ):
     delivery = crud.get_delivery_by_token(db, token)
     if not delivery:
         raise HTTPException(status_code=404, detail="Delivery link not found")
+    if crud.pending_extra_work(delivery) and accept_extras != "yes":
+        return JSONResponse({"ok": False, "error": "The customer must accept the extra work before signing"}, status_code=400)
 
     sig_name = f"{uuid.uuid4().hex}.png"
     (UPLOAD_DIR / sig_name).write_bytes(signature.file.read())
@@ -2207,7 +2329,7 @@ def submit_pod(
         photo_name = f"{uuid.uuid4().hex}_{photo.filename}"
         (UPLOAD_DIR / photo_name).write_bytes(photo.file.read())
 
-    crud.record_pod(db, delivery, signed_by, sig_name, photo_name, latitude, longitude)
+    crud.record_pod(db, delivery, signed_by, sig_name, photo_name, latitude, longitude, accepted_extras=(accept_extras == "yes"))
     return {"ok": True}
 
 

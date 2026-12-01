@@ -423,18 +423,37 @@ username and password.
   wiping out fake test customers created during the soft rollout without
   having to delete each of their quotes/orders by hand first.
 
-## Base-tablet PIN kiosk (clock in/out and driving time)
+## Clocking in/out (QR code / base-tablet kiosk)
 
-An always-on tablet at the yard where drivers tap their name and enter their PIN.
+Clocking is ONLY possible by scanning a clock point's QR code (or using the kiosk tablet at the same address): tap your name, enter your PIN. The driver app itself has no clock in/out.
 
 **Set up**
 1. Office: *Clock Points* -> create a clock point (e.g. "Base Tablet").
 2. On the tablet open `https://tigerone.app/driver/clock/<token>` (each clock point shows its kiosk address with Open and Copy buttons on the Clock Points page), add it to the home screen, and turn off screen lock/sleep.
 3. Drivers use their normal driver PIN.
 
-**What drivers can do:** clock in, start driving (pick the vehicle), stop driving, clock out. Driving is recorded separately from the shift, so working time and driving time are both captured. Clock-out asks for tachograph driving hours, pre-filled from tracked driving.
+**What drivers can do:** clock in and clock out. Nothing else - driving hours now come from the tachograph, which the office enters on the Timesheets page.
 
 **Security:** the PIN is re-checked on every action; 5 wrong PINs locks that driver for 60 seconds (counter is in memory, so it resets on app restart). Office users cannot use the kiosk. Reprint any old QR codes from the onrender address so they point at tigerone.app.
+
+## Google Calendar on the Home screen
+
+Each office user connects their own Google account once; Home then shows their Google calendars (Month / Week / Agenda) with the same colours Google uses (calendar colours, plus any per-event colour). Click the dots in the legend to hide/show a calendar. Read-only - Tiger One never changes anything in Google.
+
+**One-off setup (Google Cloud)**
+1. console.cloud.google.com -> create a project (e.g. "Tiger One") -> *APIs & Services -> Library* -> enable **Google Calendar API**.
+2. *OAuth consent screen* (Google Auth Platform): External, app name "Tiger One", your support email. Add the scope `.../auth/calendar.readonly`. **Publish the app ("In production")** - in "Testing" mode Google expires the connection every 7 days. Users will see an "unverified app" warning once (Advanced -> continue); that is normal for an internal tool with under 100 users.
+3. *Credentials -> Create credentials -> OAuth client ID* -> Web application. Authorised redirect URI: `https://tigerone.app/google/callback`.
+4. In Render add `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, redeploy. (Optional: `GOOGLE_REDIRECT_URI` if the address differs.)
+5. Home -> **Connect Google Calendar**.
+
+## Extra work (customer accepts before signing)
+
+On the driver's job page, **Extra work (not priced or agreed)** lets the driver add anything outside the order (description, optional qty/unit, optional agreed price ex VAT). When extras exist, the sign-off form shows them with a tick box: the customer must accept them, with the terms wording (Terms and Conditions + immediate payment) before they can sign. The server refuses a sign-off with unaccepted extras. Accepted extras appear on the signed POD PDF, trigger an office notification and show on *Drop Updates* under "Extra work accepted by the customer" until someone ticks Done. The exact wording is `EXTRA_WORK_TERMS` in `app/crud.py` - replace it with your solicitor-approved T&Cs text; the wording shown at signing is stored with each extra.
+
+## Driver app: Tomorrow, and timetable Week/Month
+
+The driver home has a **Tomorrow** section (read-only prep: time, customer, site, materials and quantities, notes - no prices). The Timetable has a **Day / Week / Month** switch: week = each driver across Mon-Sun plus a "Needs a driver" row; month = calendar grid; click a day to open it in the day view to schedule.
 
 ## Job details and drop updates (driver reports the actual quantity)
 

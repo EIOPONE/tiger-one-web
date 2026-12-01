@@ -111,9 +111,34 @@
     </div>
     {% endif %}
 
+    {% if delivery.status not in ('Delivered', 'Cancelled') %}
+    <div class="card" id="extra-card">
+      <h2>Extra work (not priced or agreed)</h2>
+      <p style="margin:0;color:var(--muted);font-size:14px;">Anything done or supplied that wasn't on the order. The customer has to accept it before they can sign off.</p>
+      <div id="extra-list"></div>
+      <label for="extra-desc">What was it?</label>
+      <input type="text" id="extra-desc" maxlength="300" placeholder="e.g. extra pump hour, wait time, wash-out">
+      <div style="display:flex;gap:8px;">
+        <div style="flex:1;"><label for="extra-qty">Qty (optional)</label><input type="number" id="extra-qty" inputmode="decimal" step="0.25" min="0"></div>
+        <div style="flex:1;"><label for="extra-unit">Unit</label><input type="text" id="extra-unit" maxlength="20" placeholder="hrs, m³..."></div>
+        <div style="flex:1;"><label for="extra-amt">Price £ ex VAT (if agreed)</label><input type="number" id="extra-amt" inputmode="decimal" step="0.01" min="0"></div>
+      </div>
+      <button type="button" id="extra-add">Add extra work</button>
+      <div class="msg-err" id="extra-err"></div>
+    </div>
+    {% endif %}
+
     {% if delivery.status != 'Delivered' %}
     <form id="pod-form" class="card">
       <h2>Confirm delivery (POD)</h2>
+      <div id="extra-accept" style="display:none;background:#FFF0E7;border:1px solid #F3C6A6;border-radius:12px;padding:12px;margin-bottom:12px;">
+        <strong>Extra work to be accepted</strong>
+        <ul id="extra-accept-list" style="margin:8px 0 10px 18px;padding:0;"></ul>
+        <label style="display:flex;gap:10px;align-items:flex-start;font-weight:700;font-size:14px;">
+          <input type="checkbox" id="extra-ok" style="width:24px;height:24px;flex:none;">
+          <span>{{ extra_terms }}</span>
+        </label>
+      </div>
       <label for="signed_by">Signed by (name)</label>
       <input type="text" id="signed_by" name="signed_by" required placeholder="e.g. site foreman name">
 
@@ -203,6 +228,52 @@
       });
     }
 
+    // --- extra work ---
+    const extraList = document.getElementById('extra-list');
+    let extras = [];
+    const initialExtras = {{ extras_json | safe }};
+    function esc(t) { const d = document.createElement('div'); d.textContent = t; return d.innerHTML; }
+    function renderExtras() {
+      const pending = extras.filter(e => !e.accepted);
+      if (extraList) {
+        extraList.innerHTML = '';
+        pending.forEach(e => {
+          const row = document.createElement('div');
+          row.style.cssText = 'display:flex;justify-content:space-between;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line);';
+          const txt = document.createElement('span');
+          txt.textContent = e.description + (e.quantity ? ' (' + e.quantity + ' ' + e.unit + ')' : '') + (e.amount ? ' — £' + e.amount + ' ex VAT' : '');
+          const del = document.createElement('button');
+          del.type = 'button'; del.className = 'secondary'; del.style.width = 'auto'; del.textContent = 'Remove';
+          del.onclick = async () => {
+            const r = await fetch('/api/deliveries/' + token + '/extras/' + e.id, { method: 'DELETE' });
+            const d = await r.json().catch(() => ({})); if (d.ok) { extras = d.extras; renderExtras(); }
+          };
+          row.append(txt, del); extraList.append(row);
+        });
+      }
+      const box = document.getElementById('extra-accept');
+      if (box) {
+        box.style.display = pending.length ? 'block' : 'none';
+        const ul = document.getElementById('extra-accept-list'); ul.innerHTML = '';
+        pending.forEach(e => { const li = document.createElement('li'); li.textContent = e.description + (e.quantity ? ' (' + e.quantity + ' ' + e.unit + ')' : '') + (e.amount ? ' — £' + e.amount + ' ex VAT' : ' — price to be confirmed by Tiger Concrete'); ul.append(li); });
+        if (!pending.length) document.getElementById('extra-ok').checked = false;
+      }
+    }
+    extras = initialExtras; renderExtras();
+    const extraAdd = document.getElementById('extra-add');
+    if (extraAdd) extraAdd.addEventListener('click', async () => {
+      const err = document.getElementById('extra-err'); err.style.display = 'none';
+      const body = { description: document.getElementById('extra-desc').value, quantity: document.getElementById('extra-qty').value,
+                     unit: document.getElementById('extra-unit').value, amount: document.getElementById('extra-amt').value };
+      try {
+        const r = await fetch('/api/deliveries/' + token + '/extras', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        const d = await r.json().catch(() => ({}));
+        if (!d.ok) { err.textContent = d.error || 'Could not add that'; err.style.display = 'block'; return; }
+        extras = d.extras; renderExtras();
+        ['extra-desc', 'extra-qty', 'extra-unit', 'extra-amt'].forEach(i => document.getElementById(i).value = '');
+      } catch (e) { err.textContent = 'No connection — try again.'; err.style.display = 'block'; }
+    });
+
     // --- POD submit ---
     const podForm = document.getElementById('pod-form');
     if (podForm) {
@@ -210,9 +281,14 @@
         e.preventDefault();
         const signedBy = document.getElementById('signed_by').value.trim();
         if (!signedBy) return;
+        const needsAccept = extras.some(x => !x.accepted);
+        if (needsAccept && !document.getElementById('extra-ok').checked) {
+          alert('The customer needs to tick to accept the extra work before signing.'); return;
+        }
         const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
         const fd = new FormData();
         fd.append('signed_by', signedBy);
+        if (needsAccept) fd.append('accept_extras', 'yes');
         if (lastPos) { fd.append('latitude', lastPos.latitude); fd.append('longitude', lastPos.longitude); }
         fd.append('signature', blob, 'signature.png');
         const photoInput = document.getElementById('photo');

@@ -4,6 +4,26 @@
 {% block page_subtitle %}Drivers changed the quantity actually delivered — the order has already been updated. Collect the extra or send the updated invoice, then tick it off.{% endblock %}
 {% block content %}
 
+{% if extra_open %}
+<div class="card" style="border-left:4px solid var(--orange);">
+  <h2>Extra work accepted by the customer</h2>
+  <p class="muted" style="margin-top:0;">Not on the order. The customer ticked to accept it, agreed the T&amp;Cs and immediate payment when they signed. Take payment / invoice it, then tick it off.</p>
+  <table>
+    <tr><th>Order</th><th>Customer</th><th>Extra work</th><th>Price (ex VAT)</th><th>Accepted</th><th></th></tr>
+    {% for e in extra_open %}
+    <tr>
+      <td><b>{{ e.order.order_number }}</b></td>
+      <td>{{ e.order.customer.display_name }}</td>
+      <td>{{ e.description }}{% if e.quantity %} <span class="muted">({{ '%g' % e.quantity }} {{ e.unit }})</span>{% endif %}<div class="muted">Added by {{ e.added_by }}</div></td>
+      <td>{% if e.amount is not none %}<b>£{{ '%.2f' % e.amount }}</b>{% else %}<span class="pill">Price it</span>{% endif %}</td>
+      <td>{{ e.accepted_by }}<div class="muted">{{ e.accepted_at | uk_time }}</div></td>
+      <td><form method="post" action="/drop-updates/extra/{{ e.extra_id }}/acknowledge"><button class="btn btn-primary btn-small" type="submit">Done</button></form></td>
+    </tr>
+    {% endfor %}
+  </table>
+</div>
+{% endif %}
+
 <div class="card">
   <h2>Needs action</h2>
   {% if open_items %}

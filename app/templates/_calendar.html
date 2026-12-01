@@ -1,0 +1,180 @@
+<div class="card" id="gcal">
+  <style>
+    #gcal .bar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:10px; }
+    #gcal .bar h2 { margin:0; flex:1; min-width:150px; }
+    #gcal .seg { display:inline-flex; border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+    #gcal .seg button, #gcal .nav button { border:0; background:var(--surface); padding:6px 12px; font-size:13px; font-weight:700; cursor:pointer; color:var(--ink); }
+    #gcal .seg button.on { background:var(--ink); color:#fff; }
+    #gcal .nav { display:inline-flex; gap:4px; }
+    #gcal .nav button { border:1px solid var(--line); border-radius:8px; }
+    #gcal .legend { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px; }
+    #gcal .legend button { display:inline-flex; align-items:center; gap:6px; border:1px solid var(--line); background:var(--surface); border-radius:999px; padding:3px 10px; font-size:12px; cursor:pointer; color:var(--ink); }
+    #gcal .legend button.off { opacity:.4; text-decoration:line-through; }
+    #gcal .legend i { width:10px; height:10px; border-radius:50%; display:inline-block; }
+    #gcal .grid { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:4px; }
+    #gcal .dow { font-size:11px; font-weight:700; color:var(--muted); padding:2px 4px; }
+    #gcal .cell { min-height:92px; border:1px solid var(--line); border-radius:8px; padding:4px; background:var(--surface); overflow:hidden; }
+    #gcal .cell.week { min-height:240px; }
+    #gcal .cell.other { opacity:.5; }
+    #gcal .cell.today { border-color:var(--orange); box-shadow:inset 0 0 0 1px var(--orange); }
+    #gcal .dn { font-size:12px; font-weight:700; color:var(--muted); cursor:pointer; background:none; border:0; padding:0 2px; }
+    #gcal .ev { display:block; width:100%; text-align:left; border:0; border-radius:5px; padding:2px 5px; margin-top:3px; font-size:11.5px; line-height:1.3; cursor:pointer; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    #gcal .more { font-size:11px; color:var(--muted); background:none; border:0; cursor:pointer; padding:2px 4px; }
+    #gcal .agenda-day { margin-bottom:12px; }
+    #gcal .agenda-day h3 { margin:0 0 4px; font-size:13px; color:var(--muted); }
+    #gcal .agenda-row { display:flex; gap:10px; align-items:center; padding:6px 8px; border-radius:8px; background:var(--surface); border:1px solid var(--line); margin-bottom:4px; cursor:pointer; width:100%; text-align:left; color:var(--ink); }
+    #gcal .agenda-row i { width:10px; height:10px; border-radius:50%; flex:none; }
+    #gcal .msg { padding:14px; border:1px dashed var(--line); border-radius:10px; color:var(--muted); font-size:14px; }
+    #gcal .pop { position:fixed; inset:0; background:rgba(0,0,0,.35); display:none; align-items:center; justify-content:center; z-index:80; padding:16px; }
+    #gcal .pop .box { background:#fff; border-radius:14px; padding:18px; max-width:420px; width:100%; }
+    @media (max-width:700px) { #gcal .cell { min-height:64px; } #gcal .grid.weekgrid { grid-template-columns:1fr; } #gcal .dow { display:none; } }
+  </style>
+  <div class="bar">
+    <h2 id="gcal-title">Calendar</h2>
+    <span id="gcal-controls" style="display:none;gap:8px;align-items:center;flex-wrap:wrap;">
+      <span class="seg" id="gcal-seg"><button data-v="month" class="on">Month</button><button data-v="week">Week</button><button data-v="agenda">Agenda</button></span>
+      <span class="nav"><button id="gcal-prev" aria-label="Previous">‹</button><button id="gcal-today">Today</button><button id="gcal-next" aria-label="Next">›</button></span>
+    </span>
+  </div>
+  <div id="gcal-flash" class="msg" style="display:none;margin-bottom:10px;"></div>
+  <div id="gcal-legend" class="legend"></div>
+  <div id="gcal-body"><div class="msg">Loading calendar…</div></div>
+  <div id="gcal-foot" style="margin-top:8px;font-size:12px;color:var(--muted);"></div>
+  <div class="pop" id="gcal-pop"><div class="box" id="gcal-pop-box"></div></div>
+
+  <script>
+  (function () {
+    const CONFIGURED = {{ 'true' if google_configured else 'false' }};
+    const CONNECTED = {{ 'true' if google_connected else 'false' }};
+    const FLASH = {{ calendar_flash | tojson }};
+    const $ = (id) => document.getElementById(id);
+    const body = $('gcal-body');
+    let view = 'month', anchor = new Date(); anchor.setHours(0, 0, 0, 0);
+    let data = null, hidden = new Set();
+    try { hidden = new Set(JSON.parse(localStorage.getItem('gcal-hidden') || '[]')); view = localStorage.getItem('gcal-view') || 'month'; } catch (e) {}
+    if (!['month', 'week', 'agenda'].includes(view)) view = 'month';
+
+    const flashText = { connected: 'Google Calendar connected.', denied: 'Google sign-in was cancelled.', failed: 'Couldn\'t connect to Google — please try again.', not_configured: 'Google Calendar isn\'t set up on the server yet.' };
+    if (flashText[FLASH]) { const f = $('gcal-flash'); f.textContent = flashText[FLASH]; f.style.display = 'block'; }
+
+    function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+    function startOfWeek(d) { const x = new Date(d); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; }
+    function addDays(d, n) { const x = new Date(d); x.setDate(x.getDate() + n); return x; }
+    function key(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+    function range() {
+      if (view === 'month') { const f = startOfWeek(new Date(anchor.getFullYear(), anchor.getMonth(), 1)); return [f, addDays(f, 42)]; }
+      if (view === 'week') { const f = startOfWeek(anchor); return [f, addDays(f, 7)]; }
+      return [new Date(anchor), addDays(anchor, 14)];
+    }
+    function parse(ev) {  // -> {s: Date, e: Date}; all-day dates are local midnights, end exclusive
+      if (ev.allDay) { const [y, m, d] = ev.start.split('-').map(Number); const [y2, m2, d2] = ev.end.split('-').map(Number); return { s: new Date(y, m - 1, d), e: new Date(y2, m2 - 1, d2) }; }
+      return { s: new Date(ev.start), e: new Date(ev.end || ev.start) };
+    }
+    function hhmm(d) { return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
+    function byDay(from, to) {
+      const map = {};
+      (data.events || []).filter(e => !hidden.has(e.calendar)).forEach(ev => {
+        const p = parse(ev); let d = new Date(p.s.getFullYear(), p.s.getMonth(), p.s.getDate());
+        for (let i = 0; i < 40 && d < p.e || i === 0; i++) {
+          if (d >= from && d < to) (map[key(d)] = map[key(d)] || []).push({ ev, p });
+          d = addDays(d, 1); if (d >= p.e) break;
+        }
+      });
+      Object.values(map).forEach(l => l.sort((a, b) => (b.ev.allDay - a.ev.allDay) || (a.p.s - b.p.s)));
+      return map;
+    }
+    function chip(item) {
+      const b = el('button', 'ev', (item.ev.allDay ? '' : hhmm(item.p.s) + ' ') + item.ev.title);
+      b.style.background = item.ev.color; b.style.color = item.ev.fg; b.title = item.ev.title;
+      b.onclick = () => popup(item); return b;
+    }
+    function popup(item) {
+      const box = $('gcal-pop-box'); box.textContent = '';
+      const h = el('h3', null, item.ev.title); h.style.margin = '0 0 8px'; box.append(h);
+      const cal = (data.calendars || []).find(c => c.id === item.ev.calendar);
+      const when = item.ev.allDay ? item.p.s.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }) + ' (all day)'
+        : item.p.s.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }) + ', ' + hhmm(item.p.s) + '–' + hhmm(item.p.e);
+      box.append(el('p', null, when));
+      if (cal) { const c = el('p', null, '● ' + cal.name); c.style.color = item.ev.color; box.append(c); }
+      if (item.ev.location) box.append(el('p', null, '📍 ' + item.ev.location));
+      if (/^https:\/\//.test(item.ev.link)) { const a = el('a', null, 'Open in Google Calendar'); a.href = item.ev.link; a.target = '_blank'; a.rel = 'noopener'; box.append(a); }
+      const close = el('button', 'btn btn-outline btn-small', 'Close'); close.style.cssText = 'display:block;margin-top:12px;'; close.onclick = () => { $('gcal-pop').style.display = 'none'; }; box.append(close);
+      $('gcal-pop').style.display = 'flex';
+    }
+    $('gcal-pop').addEventListener('click', (e) => { if (e.target.id === 'gcal-pop') e.target.style.display = 'none'; });
+
+    function legend() {
+      const box = $('gcal-legend'); box.textContent = '';
+      (data.calendars || []).forEach(c => {
+        const b = el('button', hidden.has(c.id) ? 'off' : '', ''); const dot = el('i'); dot.style.background = c.color;
+        b.append(dot, document.createTextNode(c.name));
+        b.onclick = () => { hidden.has(c.id) ? hidden.delete(c.id) : hidden.add(c.id); try { localStorage.setItem('gcal-hidden', JSON.stringify([...hidden])); } catch (e) {} legend(); render(); };
+        box.append(b);
+      });
+    }
+    function render() {
+      const [from, to] = range(); const map = byDay(from, to); const todayKey = key(new Date());
+      body.textContent = '';
+      $('gcal-title').textContent = view === 'month' ? anchor.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })
+        : view === 'week' ? 'Week of ' + from.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : 'Next 14 days';
+      document.querySelectorAll('#gcal-seg button').forEach(b => b.classList.toggle('on', b.dataset.v === view));
+      if (view === 'agenda') {
+        let any = false;
+        for (let d = new Date(from); d < to; d = addDays(d, 1)) {
+          const items = map[key(d)]; if (!items) continue; any = true;
+          const day = el('div', 'agenda-day'); day.append(el('h3', null, d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })));
+          items.forEach(it => { const r = el('button', 'agenda-row'); const dot = el('i'); dot.style.background = it.ev.color; r.append(dot, el('span', null, it.ev.allDay ? 'All day' : hhmm(it.p.s)), el('b', null, it.ev.title)); r.onclick = () => popup(it); day.append(r); });
+          body.append(day);
+        }
+        if (!any) body.append(el('div', 'msg', 'Nothing in the next 14 days.'));
+        return;
+      }
+      const g = el('div', 'grid' + (view === 'week' ? ' weekgrid' : ''));
+      if (view === 'month') ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].forEach(n => g.append(el('div', 'dow', n)));
+      const days = view === 'month' ? 42 : 7;
+      for (let i = 0; i < days; i++) {
+        const d = addDays(from, i), k = key(d), items = map[k] || [];
+        const cell = el('div', 'cell' + (view === 'week' ? ' week' : '') + (view === 'month' && d.getMonth() !== anchor.getMonth() ? ' other' : '') + (k === todayKey ? ' today' : ''));
+        const dn = el('button', 'dn', view === 'week' ? d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric' }) : String(d.getDate()));
+        dn.onclick = () => { anchor = d; view = 'week'; load(); }; cell.append(dn);
+        const cap = view === 'month' ? 3 : 50;
+        items.slice(0, cap).forEach(it => cell.append(chip(it)));
+        if (items.length > cap) { const m = el('button', 'more', '+' + (items.length - cap) + ' more'); m.onclick = () => { anchor = d; view = 'agenda'; load(); }; cell.append(m); }
+        g.append(cell);
+      }
+      body.append(g);
+    }
+    async function load() {
+      try { localStorage.setItem('gcal-view', view); } catch (e) {}
+      if (!CONFIGURED || !CONNECTED) return showConnect();
+      const [from, to] = range();
+      try {
+        const r = await fetch('/api/calendar/events?start=' + encodeURIComponent(from.toISOString()) + '&end=' + encodeURIComponent(to.toISOString()));
+        const d = await r.json();
+        if (d.state === 'not_connected') return showConnect(d.expired);
+        if (d.state !== 'ok') { body.textContent = ''; body.append(el('div', 'msg', 'Couldn\'t load Google Calendar just now — it will retry in a minute.')); return; }
+        data = d; $('gcal-controls').style.display = 'inline-flex'; legend(); render();
+        $('gcal-foot').textContent = 'Showing Google Calendar for ' + (d.email || 'your account') + ' · ';
+        const out = el('a', null, 'Disconnect'); out.href = '#'; out.onclick = (e) => { e.preventDefault(); const f = document.createElement('form'); f.method = 'post'; f.action = '/google/disconnect'; document.body.append(f); f.submit(); };
+        $('gcal-foot').append(out);
+      } catch (e) { body.textContent = ''; body.append(el('div', 'msg', 'No connection — calendar will retry.')); }
+    }
+    function showConnect(expired) {
+      body.textContent = ''; $('gcal-controls').style.display = 'none';
+      const box = el('div', 'msg');
+      if (!CONFIGURED) { box.textContent = 'Google Calendar isn\'t set up on the server yet. Once the Google keys are added in Render (see the setup notes), a Connect button appears here.'; }
+      else {
+        box.append(el('p', null, (expired ? 'Your Google connection has expired. ' : '') + 'Connect your Google Calendar to see all your calendars here, with the same colours.'));
+        const a = el('a', 'btn btn-primary', 'Connect Google Calendar'); a.href = '/google/connect'; box.append(a);
+      }
+      body.append(box);
+    }
+    $('gcal-seg').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { view = b.dataset.v; if (view === 'agenda') anchor = new Date(new Date().setHours(0,0,0,0)); load(); } });
+    $('gcal-prev').onclick = () => { anchor = view === 'month' ? new Date(anchor.getFullYear(), anchor.getMonth() - 1, 1) : addDays(anchor, view === 'week' ? -7 : -14); load(); };
+    $('gcal-next').onclick = () => { anchor = view === 'month' ? new Date(anchor.getFullYear(), anchor.getMonth() + 1, 1) : addDays(anchor, view === 'week' ? 7 : 14); load(); };
+    $('gcal-today').onclick = () => { anchor = new Date(new Date().setHours(0, 0, 0, 0)); load(); };
+    load();
+    setInterval(() => { if (document.visibilityState === 'visible' && CONNECTED) load(); }, 300000);
+  })();
+  </script>
+</div>

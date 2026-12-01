@@ -20,8 +20,6 @@
     .name-btn small { display: block; margin-top: 6px; font-size: 13px; font-weight: 700; color: var(--muted); }
     .name-btn.on_shift { border-color: var(--orange); }
     .name-btn.on_shift small { color: var(--orange-dark); }
-    .name-btn.driving { border-color: var(--green); background: #E7F3ED; }
-    .name-btn.driving small { color: var(--green); }
     .empty { text-align: center; color: var(--muted); padding: 40px 20px; }
 
     .panel { background: #fff; border-radius: 20px; padding: 26px; max-width: 420px; margin: 0 auto; }
@@ -71,7 +69,7 @@
         {% for d in drivers %}
         {% set st = states.get(d.user_id, 'out') %}
         <div class="name-btn {{ st }}" data-id="{{ d.user_id }}" data-name="{{ d.full_name }}">
-          {{ d.full_name }}<small>{{ 'Driving' if st == 'driving' else ('On shift' if st == 'on_shift' else 'Not clocked in') }}</small>
+          {{ d.full_name }}<small>{{ 'On shift' if st == 'on_shift' else 'Not clocked in' }}</small>
         </div>
         {% endfor %}
       </div>
@@ -108,33 +106,6 @@
       </div>
     </div>
 
-    <!-- 3b. which vehicle -->
-    <div class="screen" id="s-vehicle">
-      <div class="panel">
-        <h2>Which vehicle?</h2>
-        <p class="sub">Tap the one you're driving</p>
-        <div class="veh-grid">
-          {% for v in vehicles %}<button data-vid="{{ v.vehicle_id }}">{{ v.registration }}</button>{% endfor %}
-        </div>
-        <button class="big dark" id="veh-skip" style="margin-top:6px;">Don't know / not listed</button>
-        <button class="cancel" id="veh-back">Back</button>
-      </div>
-    </div>
-
-    <!-- 3c. clock out: tacho hours -->
-    <div class="screen" id="s-out">
-      <div class="panel">
-        <h2>Clocking out</h2>
-        <p class="sub" id="out-sub"></p>
-        <label for="out-hours">Your driving hours today (from the tacho)</label>
-        <input type="number" id="out-hours" step="0.25" min="0" max="24" inputmode="decimal">
-        <div class="hint" id="out-hint"></div>
-        <div class="err" id="out-err"></div>
-        <button class="big orange" id="out-go">⏹ Clock out</button>
-        <button class="cancel" id="out-back">Back</button>
-      </div>
-    </div>
-
     <!-- 4. confirmation -->
     <div class="screen" id="s-done">
       <div class="done"><div class="tick">✅</div><div class="msg" id="done-msg"></div></div>
@@ -145,9 +116,8 @@
     const TOKEN = '{{ clock_point.token }}';
     const base = '/driver/clock/' + TOKEN;
     const $ = (id) => document.getElementById(id);
-    const screens = ['s-names', 's-pin', 's-actions', 's-vehicle', 's-out', 's-done'];
+    const screens = ['s-names', 's-pin', 's-actions', 's-done'];
     let driver = null, pin = '', status = null, idleTimer = null;
-    const hasVehicles = {{ 'true' if vehicles else 'false' }};
 
     function show(id) {
       screens.forEach(s => $(s).classList.toggle('active', s === id));
@@ -168,7 +138,7 @@
       driver = { id: btn.dataset.id, name: btn.dataset.name }; pin = ''; renderDots();
       $('pin-name').textContent = driver.name; $('pin-err').textContent = ''; show('s-pin');
     }));
-    const LABELS = { driving: 'Driving', on_shift: 'On shift', out: 'Not clocked in' };
+    const LABELS = { on_shift: 'On shift', out: 'Not clocked in' };
     async function refreshStates() {
       try {
         const r = await fetch(base + '/states'); if (!r.ok) return;
@@ -206,41 +176,18 @@
       if (status.state === 'out') {
         $('act-sub').textContent = 'You are not clocked in';
         box.append(actionButton('▶️  Clock in', 'green', () => act('clock_in')));
-      } else if (status.state === 'on_shift') {
-        $('act-sub').textContent = 'Clocked in since ' + status.since;
-        box.append(actionButton('🚛  Start driving', 'green', () => hasVehicles ? show('s-vehicle') : act('start_driving')));
-        box.append(actionButton('⏹  Clock out', 'orange', showClockOut));
       } else {
-        $('act-sub').textContent = 'Driving since ' + status.driving_since + ' · clocked in since ' + status.since;
-        box.append(actionButton('🛑  Stop driving', 'dark', () => act('stop_driving')));
-        box.append(actionButton('⏹  Clock out', 'orange', showClockOut));
+        $('act-sub').textContent = 'Clocked in since ' + status.since;
+        box.append(actionButton('⏹  Clock out', 'orange', () => act('clock_out')));
       }
       show('s-actions');
     }
     $('act-cancel').onclick = reset;
-    document.querySelectorAll('#s-vehicle [data-vid]').forEach(b => b.onclick = () => act('start_driving', { vehicle_id: b.dataset.vid }));
-    $('veh-skip').onclick = () => act('start_driving');
-    $('veh-back').onclick = showActions;
-
-    function showClockOut() {
-      const tracked = status.driving_hours_today || 0;
-      const prefill = status.tacho_prefill != null ? status.tacho_prefill : (Math.round(tracked * 4) / 4);
-      $('out-hours').value = prefill;
-      $('out-sub').textContent = 'Clocked in since ' + status.since;
-      $('out-hint').textContent = tracked > 0
-        ? 'Tracked driving today: ' + tracked.toFixed(2) + ' h. Change it to match your tacho if it\'s different.'
-        : 'Enter this after your last drop-off — you can\'t clock out without it.';
-      $('out-err').textContent = ''; show('s-out');
-    }
-    $('out-back').onclick = showActions;
-    $('out-go').onclick = () => act('clock_out', { driving_hours: $('out-hours').value });
-
     async function act(action, extra) {
       const r = await post('/action', Object.assign({ driver_id: driver.id, pin, action }, extra || {}));
       if (!r.ok) {
         const msg = r.body.error || 'Something went wrong';
-        if ($('s-out').classList.contains('active')) $('out-err').textContent = msg;
-        else { $('act-err').textContent = msg; show('s-actions'); }
+        $('act-err').textContent = msg; show('s-actions');
         return;
       }
       $('done-msg').textContent = r.body.message; show('s-done');
