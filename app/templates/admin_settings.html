@@ -4,6 +4,23 @@
 {% block page_subtitle %}Admin-only — manage the dropdown option lists used elsewhere in Tiger One.{% endblock %}
 {% block content %}
 
+<div class="card" id="calendar">
+  <h2>Home calendar (Google Calendar)</h2>
+  <p class="muted" style="font-size:13px;">Shows your Google Calendar on the Home screen, with Google's own colours. No keys or logins to set up in Tiger One.</p>
+  <ol style="font-size:14px;line-height:1.6;">
+    <li>Open <a href="https://calendar.google.com/calendar/embedhelper" target="_blank" rel="noopener">calendar.google.com/calendar/embedhelper</a> while signed in to the office Google account.</li>
+    <li>Tick the calendars you want to show (each keeps its colour), choose the layout (Month works well), then click <b>Copy code</b>.</li>
+    <li>Paste it below and save. (The whole snippet or just the link both work.)</li>
+  </ol>
+  {% if calendar_saved %}<div style="color:#247A52;font-weight:700;margin-bottom:8px;">Saved - it's on the Home screen now.</div>{% endif %}
+  {% if calendar_error %}<div style="color:#B42318;font-weight:700;margin-bottom:8px;">{{ calendar_error }}</div>{% endif %}
+  <form method="post" action="/admin/settings/calendar">
+    <textarea name="calendar_embed" rows="3" placeholder="Paste the embed code here (leave empty to remove the calendar)">{{ calendar_embed }}</textarea>
+    <button class="btn btn-primary" type="submit" style="margin-top:8px;">Save calendar</button>
+  </form>
+  <p class="muted" style="font-size:12px;">People see their private calendars when their browser is signed in to the Google account that can view them (the office account).</p>
+</div>
+
 <div class="card" id="invoicing">
   <h2>Invoicing details</h2>
   <p class="muted" style="font-size:13px;">Printed on every invoice and shown on the customer's invoice page. The values in [square brackets] are placeholders - replace them. Check the wording and layout with your accountant.</p>

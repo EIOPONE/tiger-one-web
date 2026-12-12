@@ -436,16 +436,11 @@ Clocking is ONLY possible by scanning a clock point's QR code (or using the kios
 
 **Security:** the PIN is re-checked on every action; 5 wrong PINs locks that driver for 60 seconds (counter is in memory, so it resets on app restart). Office users cannot use the kiosk. Reprint any old QR codes from the onrender address so they point at tigerone.app.
 
-## Google Calendar on the Home screen
+## Calendar on the Home screen
 
-Each office user connects their own Google account once; Home then shows their Google calendars (Month / Week / Agenda) with the same colours Google uses (calendar colours, plus any per-event colour). Click the dots in the legend to hide/show a calendar. Read-only - Tiger One never changes anything in Google.
+**Simple way (recommended):** *Settings -> Home calendar*. Open calendar.google.com/calendar/embedhelper signed in to the office Google account, tick the calendars to show (each keeps its Google colour), click *Copy code*, paste it into that Settings box and save. Home shows Google's own calendar view. No keys, no Render settings. People see private calendars when their browser is signed in to the Google account that can view them.
 
-**One-off setup (Google Cloud)**
-1. console.cloud.google.com -> create a project (e.g. "Tiger One") -> *APIs & Services -> Library* -> enable **Google Calendar API**.
-2. *OAuth consent screen* (Google Auth Platform): External, app name "Tiger One", your support email. Add the scope `.../auth/calendar.readonly`. **Publish the app ("In production")** - in "Testing" mode Google expires the connection every 7 days. Users will see an "unverified app" warning once (Advanced -> continue); that is normal for an internal tool with under 100 users.
-3. *Credentials -> Create credentials -> OAuth client ID* -> Web application. Authorised redirect URI: `https://tigerone.app/google/callback`.
-4. In Render add `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, redeploy. (Optional: `GOOGLE_REDIRECT_URI` if the address differs.)
-5. Home -> **Connect Google Calendar**.
+**Optional "Connect with Google" mode** (themed calendar with Month/Week/Agenda and a legend): only used when no embed code is saved and `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` are set in Render (Google Cloud project with the Calendar API, OAuth consent screen "In production", redirect `https://tigerone.app/google/callback`). Each office user then presses *Connect Google Calendar* on Home.
 
 ## Invoices (made in Tiger One, Xero keyed by hand for now)
 

@@ -311,6 +311,7 @@ def dashboard_page(request: Request, db: Session = Depends(db_dependency)):
         "user": user, "active": "dashboard", "summary": crud.database_summary(db),
         "jobs_today": crud.todays_jobs(db, today),
         "today_label": datetime.now().strftime("%A %d %B %Y"),
+        "calendar_embed": crud.calendar_embed_url(db),
         "google_configured": google_client.is_configured(),
         "google_connected": crud.get_google_connection(db, user.user_id) is not None,
         "calendar_flash": request.query_params.get("calendar", ""),
@@ -1470,6 +1471,20 @@ def invoice_public_pdf(token: str, db: Session = Depends(db_dependency)):
                     headers={"Content-Disposition": f'inline; filename="{invoice.invoice_number}.pdf"'})
 
 
+@app.post("/admin/settings/calendar")
+def admin_calendar_settings(request: Request, calendar_embed: str = Form(""), db: Session = Depends(db_dependency)):
+    user = require_admin_user(request, db)
+    if isinstance(user, RedirectResponse):
+        return user
+    try:
+        crud.save_calendar_embed_url(db, calendar_embed)
+    except ValueError as exc:
+        db.rollback()
+        from urllib.parse import quote
+        return RedirectResponse(f"/admin/settings?calendar_error={quote(str(exc))}#calendar", status_code=303)
+    return RedirectResponse("/admin/settings?calendar_saved=1#calendar", status_code=303)
+
+
 @app.post("/admin/settings/invoicing")
 async def admin_invoicing_settings(request: Request, db: Session = Depends(db_dependency)):
     user = require_admin_user(request, db)
@@ -1494,6 +1509,9 @@ def admin_settings_page(request: Request, db: Session = Depends(db_dependency)):
         "payment_terms_options": crud.payment_terms_options(db),
         "customer_group_options": crud.customer_group_options(db),
         "supplier_group_options": crud.supplier_group_options(db),
+        "calendar_embed": crud.calendar_embed_url(db),
+        "calendar_error": request.query_params.get("calendar_error", ""),
+        "calendar_saved": request.query_params.get("calendar_saved", ""),
         "inv": crud.invoice_settings(db), "invoice_error": request.query_params.get("invoice_error", ""),
         "saved": request.query_params.get("saved", ""),
     })

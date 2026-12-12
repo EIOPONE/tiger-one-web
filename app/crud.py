@@ -1011,6 +1011,34 @@ def get_setting(db: Session, key: str, default: str = "") -> str:
     return setting.value if setting else default
 
 
+def extract_calendar_embed_url(text: str) -> str:
+    """Accepts the Google Calendar embed link OR the whole <iframe ...> snippet Google gives you,
+    and returns just the https://calendar.google.com/calendar/embed?... address ('' to clear)."""
+    import html, re
+    text = (text or "").strip()
+    if not text:
+        return ""
+    match = re.search(r'src\s*=\s*["\']([^"\']+)["\']', text)
+    url = html.unescape(match.group(1) if match else text).strip()
+    if not re.match(r"^https://calendar\.google\.com/calendar/(u/\d+/)?embed\?", url):
+        raise ValueError("That doesn't look like a Google Calendar embed link - it should start https://calendar.google.com/calendar/embed?")
+    return url
+
+
+def calendar_embed_url(db: Session) -> str:
+    return get_setting(db, "calendar_embed_url", "")
+
+
+def save_calendar_embed_url(db: Session, text: str) -> None:
+    url = extract_calendar_embed_url(text)
+    row = db.get(models.Setting, "calendar_embed_url")
+    if row:
+        row.value = url
+    else:
+        db.add(models.Setting(key="calendar_embed_url", value=url))
+    db.flush()
+
+
 def database_summary(db: Session) -> dict:
     result = {
         "commercial_customers": db.scalar(select(func.count()).select_from(models.Customer).where(
