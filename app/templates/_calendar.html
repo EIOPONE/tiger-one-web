@@ -1,8 +1,23 @@
 {% if calendar_embed %}
 <div class="card" id="gcal-embed">
-  <h2 style="margin-top:0;">Calendar</h2>
-  <iframe src="{{ calendar_embed }}" style="border:0;width:100%;height:680px;border-radius:10px;" frameborder="0" scrolling="no" title="Google Calendar"></iframe>
-  <p class="muted" style="font-size:12px;margin:8px 0 0;">If it asks you to sign in, use the office Google account. <a href="https://calendar.google.com" target="_blank" rel="noopener">Open Google Calendar</a></p>
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
+    <h2 style="margin:0;">Calendar</h2>
+    <span style="display:flex;gap:6px;">
+      <button type="button" class="btn btn-outline btn-small" id="gcal-refresh">↻ Refresh</button>
+      <a class="btn btn-primary btn-small" id="gcal-embed-add" href="https://calendar.google.com/calendar/u/0/r/eventedit" target="_blank" rel="noopener">+ Add event</a>
+    </span>
+  </div>
+  <iframe id="gcal-frame" src="{{ calendar_embed }}" style="border:0;width:100%;height:680px;border-radius:10px;" frameborder="0" scrolling="no" title="Google Calendar"></iframe>
+  <script>
+    (function () {
+      const f = document.getElementById('gcal-frame'); let added = false;
+      const reload = () => { f.src = f.src; };
+      document.getElementById('gcal-refresh').onclick = reload;
+      document.getElementById('gcal-embed-add').addEventListener('click', () => { added = true; });
+      window.addEventListener('focus', () => { if (added) { added = false; setTimeout(reload, 1500); } });  // back from adding an event
+    })();
+  </script>
+  <p class="muted" style="font-size:12px;margin:8px 0 0;">Only the calendars ticked when you made the embed code show here - add events to one of those. If it asks you to sign in, use the office Google account. <a href="https://calendar.google.com" target="_blank" rel="noopener">Open Google Calendar</a></p>
 </div>
 {% else %}
 <div class="card" id="gcal">
@@ -40,6 +55,7 @@
     <h2 id="gcal-title">Calendar</h2>
     <span id="gcal-controls" style="display:none;gap:8px;align-items:center;flex-wrap:wrap;">
       <span class="seg" id="gcal-seg"><button data-v="month" class="on">Month</button><button data-v="week">Week</button><button data-v="agenda">Agenda</button></span>
+      <a class="btn btn-primary btn-small" href="https://calendar.google.com/calendar/u/0/r/eventedit" target="_blank" rel="noopener">+ Add event</a>
       <span class="nav"><button id="gcal-prev" aria-label="Previous">‹</button><button id="gcal-today">Today</button><button id="gcal-next" aria-label="Next">›</button></span>
     </span>
   </div>

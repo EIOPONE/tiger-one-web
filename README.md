@@ -440,6 +440,8 @@ Clocking is ONLY possible by scanning a clock point's QR code (or using the kios
 
 **Simple way (recommended):** *Settings -> Home calendar*. Open calendar.google.com/calendar/embedhelper signed in to the office Google account, tick the calendars to show (each keeps its Google colour), click *Copy code*, paste it into that Settings box and save. Home shows Google's own calendar view. No keys, no Render settings. People see private calendars when their browser is signed in to the Google account that can view them.
 
+**Adding events:** the calendar is view-only inside Tiger One; the **+ Add event** button opens Google Calendar's new-event screen in a new tab. Google Calendar is a stop-gap while testing - the plan is to move scheduling into Tiger One's own timetable.
+
 **Optional "Connect with Google" mode** (themed calendar with Month/Week/Agenda and a legend): only used when no embed code is saved and `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` are set in Render (Google Cloud project with the Calendar API, OAuth consent screen "In production", redirect `https://tigerone.app/google/callback`). Each office user then presses *Connect Google Calendar* on Home.
 
 ## Invoices (made in Tiger One, Xero keyed by hand for now)
