@@ -90,19 +90,20 @@ def deactivate_office_user(db: Session, user_id: int) -> None:
         db.flush()
 
 
-def create_driver(db: Session, full_name: str, username: str, pin: str) -> models.AppUser:
+def create_driver(db: Session, full_name: str, username: str, pin: str, traccar_device_id: str = "") -> models.AppUser:
     """A driver account authenticates with a short PIN instead of a password —
     same hashing underneath (crud.authenticate doesn't care which it was)."""
     driver = models.AppUser(
         username=username.strip().lower(), password_hash=hash_password(pin),
-        full_name=full_name.strip(), role="Driver",
+        full_name=full_name.strip(), role="Driver", traccar_device_id=(traccar_device_id or "").strip() or None,
     )
     db.add(driver)
     db.flush()
     return driver
 
 
-def update_driver(db: Session, driver_user_id: int, full_name: str, username: str, pin: str = "") -> models.AppUser:
+def update_driver(db: Session, driver_user_id: int, full_name: str, username: str, pin: str = "",
+                  traccar_device_id: str | None = None) -> models.AppUser:
     """Edits a driver account in place. PIN is only changed if a new one is
     actually typed — leaving it blank keeps the existing PIN."""
     driver = db.get(models.AppUser, driver_user_id)
@@ -112,6 +113,11 @@ def update_driver(db: Session, driver_user_id: int, full_name: str, username: st
     driver.username = username.strip().lower()
     if pin:
         driver.password_hash = hash_password(pin)
+    if traccar_device_id is not None:
+        new_id = traccar_device_id.strip() or None
+        if new_id != driver.traccar_device_id:
+            driver.traccar_device_id = new_id
+            driver.last_latitude = driver.last_longitude = driver.last_position_at = None  # old tablet's position no longer applies
     db.flush()
     return driver
 
@@ -1495,7 +1501,6 @@ def save_vehicle(
         vehicle = db.get(models.Vehicle, vehicle_id)
         vehicle.registration = registration.strip().upper()
         vehicle.description = description.strip()
-        vehicle.traccar_device_id = traccar_device_id.strip() or None
     else:
         vehicle = models.Vehicle(
             registration=registration.strip().upper(), description=description.strip(),
@@ -1555,31 +1560,31 @@ def get_or_geocode_site_location(db: Session, order: models.Order) -> tuple[floa
 
 
 def refresh_etas_for_active_deliveries(db: Session) -> int:
-    """Recomputes ETA for every En Route delivery that has a vehicle with
+    """Recomputes ETA for every En Route delivery whose driver's tablet has
     a known position — called from the same background loop that syncs
     Traccar positions, not on every dashboard page load, to avoid
     hammering the free public routing/geocoding services. Returns how
     many were updated. Best-effort per delivery: one bad address or a
     routing failure never stops the rest from updating."""
     deliveries = list(db.scalars(
-        select(models.Delivery).where(models.Delivery.status == "En Route", models.Delivery.vehicle_id.isnot(None))
+        select(models.Delivery).where(models.Delivery.status == "En Route", models.Delivery.driver_user_id.isnot(None))
     ))
     updated = 0
     for delivery in deliveries:
         try:
-            vehicle = db.get(models.Vehicle, delivery.vehicle_id)
-            if not vehicle or vehicle.last_latitude is None or vehicle.last_longitude is None:
+            driver = db.get(models.AppUser, delivery.driver_user_id)
+            if not driver or driver.last_latitude is None or driver.last_longitude is None:
                 continue
-            # Skip a vehicle that hasn't reported in a while — showing an
+            # Skip a tablet that hasn't reported in a while — showing an
             # ETA computed from a stale position would be misleading.
-            if not vehicle.last_position_at or (datetime.now(timezone.utc) - vehicle.last_position_at.replace(tzinfo=timezone.utc)) > timedelta(minutes=10):
+            if not driver.last_position_at or (datetime.now(timezone.utc) - driver.last_position_at.replace(tzinfo=timezone.utc)) > timedelta(minutes=10):
                 continue
             order = delivery.order
             destination = get_or_geocode_site_location(db, order)
             if not destination:
                 continue
             eta_seconds = routing_client.get_eta_seconds(
-                float(vehicle.last_latitude), float(vehicle.last_longitude), destination[0], destination[1],
+                float(driver.last_latitude), float(driver.last_longitude), destination[0], destination[1],
             )
             if eta_seconds is None:
                 continue
@@ -2598,12 +2603,12 @@ def deliveries_completed_since(db: Session, since: datetime) -> list[models.Deli
 
 # --- Traccar (live truck tracking) --------------------------------------------------------
 
-def sync_vehicle_positions(db: Session, base_url: str, username: str, password: str) -> int:
-    """Pulls current positions from Traccar and updates every vehicle whose
-    traccar_device_id matches a registered Traccar device. Returns how many
-    vehicles were updated. Best-effort — never raises, same principle as
-    the Xero push functions: a Traccar hiccup (or it simply not being
-    configured yet) must never break anything else in the app."""
+def sync_driver_positions(db: Session, base_url: str, username: str, password: str) -> int:
+    """Pulls current positions from Traccar and updates every driver whose
+    traccar_device_id (the identifier typed into Traccar Client on their
+    tablet) matches a registered Traccar device. Returns how many drivers
+    were updated. Best-effort — never raises: a Traccar hiccup (or it simply
+    not being configured yet) must never break anything else in the app."""
     try:
         devices = traccar_client.get_devices(base_url, username, password)
         positions = traccar_client.get_positions(base_url, username, password)
@@ -2620,22 +2625,35 @@ def sync_vehicle_positions(db: Session, base_url: str, username: str, password: 
         if unique_id:
             position_by_unique_id[unique_id] = pos
 
-    vehicles = list(db.scalars(select(models.Vehicle).where(models.Vehicle.traccar_device_id.isnot(None))))
+    drivers = list(db.scalars(select(models.AppUser).where(
+        models.AppUser.role == "Driver", models.AppUser.active.is_(True), models.AppUser.traccar_device_id.isnot(None))))
     updated = 0
-    for vehicle in vehicles:
-        pos = position_by_unique_id.get(vehicle.traccar_device_id)
+    for driver in drivers:
+        pos = position_by_unique_id.get(driver.traccar_device_id)
         if not pos:
             continue
-        vehicle.last_latitude = pos.get("latitude")
-        vehicle.last_longitude = pos.get("longitude")
+        driver.last_latitude = pos.get("latitude")
+        driver.last_longitude = pos.get("longitude")
         fix_time = pos.get("fixTime")
         try:
-            vehicle.last_position_at = datetime.fromisoformat(fix_time.replace("Z", "+00:00")) if fix_time else datetime.now(timezone.utc)
+            driver.last_position_at = datetime.fromisoformat(fix_time.replace("Z", "+00:00")) if fix_time else datetime.now(timezone.utc)
         except ValueError:
-            vehicle.last_position_at = datetime.now(timezone.utc)
+            driver.last_position_at = datetime.now(timezone.utc)
         updated += 1
     db.flush()
     return updated
+
+
+def driver_current_delivery(db: Session, driver_user_id: int) -> models.Delivery | None:
+    """What a driver is doing right now for the map: the delivery they're En Route on,
+    otherwise their next scheduled one today."""
+    en_route = db.scalar(select(models.Delivery).where(
+        models.Delivery.driver_user_id == driver_user_id, models.Delivery.status == "En Route"))
+    if en_route:
+        return en_route
+    return db.scalar(select(models.Delivery).where(
+        models.Delivery.driver_user_id == driver_user_id, models.Delivery.status == "Scheduled",
+        models.Delivery.scheduled_date == date.today()).order_by(models.Delivery.start_minutes, models.Delivery.delivery_id))
 
 
 # --- driver hours: clock points + time entries -------------------------------------------

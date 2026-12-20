@@ -29,7 +29,8 @@ def _confirmed_order_with_vehicle(db, site_address="1 Test Rd, Leicester"):
     db.flush()
     delivery = crud.create_delivery(db, order.order_id, driver_user_id=driver.user_id, vehicle_id=vehicle.vehicle_id)
     delivery.status = "En Route"
-    return order, delivery, vehicle
+    driver.traccar_device_id = "TAB1"
+    return order, delivery, driver
 
 
 @pytest.fixture()
@@ -76,10 +77,10 @@ def test_geocode_second_call_does_not_hit_the_network_again(db, fake_routing):
 
 
 def test_refresh_etas_updates_en_route_delivery_with_a_positioned_vehicle(db, fake_routing):
-    order, delivery, vehicle = _confirmed_order_with_vehicle(db)
-    vehicle.last_latitude = 52.6000
-    vehicle.last_longitude = -1.1000
-    vehicle.last_position_at = datetime.now(timezone.utc)
+    order, delivery, driver = _confirmed_order_with_vehicle(db)
+    driver.last_latitude = 52.6000
+    driver.last_longitude = -1.1000
+    driver.last_position_at = datetime.now(timezone.utc)
     db.commit()
 
     updated = crud.refresh_etas_for_active_deliveries(db)
@@ -91,7 +92,7 @@ def test_refresh_etas_updates_en_route_delivery_with_a_positioned_vehicle(db, fa
 
 
 def test_refresh_etas_skips_delivery_with_no_vehicle_position(db, fake_routing):
-    _order, delivery, vehicle = _confirmed_order_with_vehicle(db)
+    _order, delivery, driver = _confirmed_order_with_vehicle(db)
     # vehicle never reported a position
     db.commit()
 
@@ -103,10 +104,10 @@ def test_refresh_etas_skips_delivery_with_no_vehicle_position(db, fake_routing):
 def test_refresh_etas_skips_stale_vehicle_position(db, fake_routing):
     """A vehicle that hasn't reported in a while shouldn't produce a
     misleading ETA computed from an outdated position."""
-    _order, delivery, vehicle = _confirmed_order_with_vehicle(db)
-    vehicle.last_latitude = 52.6000
-    vehicle.last_longitude = -1.1000
-    vehicle.last_position_at = datetime.now(timezone.utc) - timedelta(minutes=25)
+    _order, delivery, driver = _confirmed_order_with_vehicle(db)
+    driver.last_latitude = 52.6000
+    driver.last_longitude = -1.1000
+    driver.last_position_at = datetime.now(timezone.utc) - timedelta(minutes=25)
     db.commit()
 
     updated = crud.refresh_etas_for_active_deliveries(db)
@@ -115,11 +116,11 @@ def test_refresh_etas_skips_stale_vehicle_position(db, fake_routing):
 
 
 def test_refresh_etas_skips_non_en_route_deliveries(db, fake_routing):
-    _order, delivery, vehicle = _confirmed_order_with_vehicle(db)
+    _order, delivery, driver = _confirmed_order_with_vehicle(db)
     delivery.status = "Scheduled"  # not yet En Route
-    vehicle.last_latitude = 52.6000
-    vehicle.last_longitude = -1.1000
-    vehicle.last_position_at = datetime.now(timezone.utc)
+    driver.last_latitude = 52.6000
+    driver.last_longitude = -1.1000
+    driver.last_position_at = datetime.now(timezone.utc)
     db.commit()
 
     updated = crud.refresh_etas_for_active_deliveries(db)
@@ -129,10 +130,10 @@ def test_refresh_etas_skips_non_en_route_deliveries(db, fake_routing):
 def test_refresh_etas_never_raises_on_routing_failure(db, fake_routing):
     """A geocoding or routing failure for one delivery must not crash the
     whole batch — same best-effort principle as the Xero/Traccar syncs."""
-    _order, delivery, vehicle = _confirmed_order_with_vehicle(db)
-    vehicle.last_latitude = 52.6000
-    vehicle.last_longitude = -1.1000
-    vehicle.last_position_at = datetime.now(timezone.utc)
+    _order, delivery, driver = _confirmed_order_with_vehicle(db)
+    driver.last_latitude = 52.6000
+    driver.last_longitude = -1.1000
+    driver.last_position_at = datetime.now(timezone.utc)
     db.commit()
     fake_routing["fail"] = True
 
@@ -142,11 +143,11 @@ def test_refresh_etas_never_raises_on_routing_failure(db, fake_routing):
 
 
 def test_todays_jobs_includes_eta(db, fake_routing):
-    order, delivery, vehicle = _confirmed_order_with_vehicle(db, site_address="1 Test Rd, Leicester")
+    order, delivery, driver = _confirmed_order_with_vehicle(db, site_address="1 Test Rd, Leicester")
     order.requested_date = "2026-09-10"
-    vehicle.last_latitude = 52.6000
-    vehicle.last_longitude = -1.1000
-    vehicle.last_position_at = datetime.now(timezone.utc)
+    driver.last_latitude = 52.6000
+    driver.last_longitude = -1.1000
+    driver.last_position_at = datetime.now(timezone.utc)
     db.commit()
 
     crud.refresh_etas_for_active_deliveries(db)

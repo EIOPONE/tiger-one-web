@@ -2,7 +2,7 @@
 {% block title %}Vehicles — Tiger One{% endblock %}
 {% block page_title %}Vehicles{% endblock %}
 {% block page_subtitle %}The fleet — picked from a dropdown when scheduling a delivery, instead of typing a plate each time.{% endblock %}
-{% block page_actions %}<a class="btn btn-outline" href="/vehicles/map">🗺️ Fleet map</a>{% endblock %}
+{% block page_actions %}<a class="btn btn-outline" href="/drivers/map">🗺️ Live driver map</a>{% endblock %}
 {% block content %}
 
 <div class="card">
@@ -12,8 +12,6 @@
       <div><label for="registration">Registration</label><input type="text" id="registration" name="registration" required placeholder="e.g. TC01 or a real plate"></div>
       <div><label for="description">Description</label><input type="text" id="description" name="description" placeholder="e.g. 8-wheel mixer"></div>
     </div>
-    <label for="traccar_device_id">Traccar device ID (optional)</label>
-    <input type="text" id="traccar_device_id" name="traccar_device_id" placeholder="the identifier entered into Traccar Client on this vehicle's tablet">
     <button class="btn btn-primary" type="submit" style="margin-top:10px;">Add vehicle</button>
   </form>
 </div>
@@ -22,20 +20,11 @@
   <h2>Fleet</h2>
   {% if vehicles %}
   <table>
-    <tr><th>Registration</th><th>Description</th><th>Live tracking</th><th></th></tr>
+    <tr><th>Registration</th><th>Description</th><th></th></tr>
     {% for v in vehicles %}
     <tr>
       <td>{{ v.registration }}</td>
       <td class="muted">{{ v.description }}</td>
-      <td>
-        {% if not v.traccar_device_id %}
-          <span class="muted">Not linked to Traccar</span>
-        {% elif v.last_position_at %}
-          <span class="pill pill-completed">● Last seen {{ v.last_position_at | uk_time }}</span>
-        {% else %}
-          <span class="muted">Linked ({{ v.traccar_device_id }}) — no position yet</span>
-        {% endif %}
-      </td>
       <td class="row-actions">
         <button type="button" class="btn btn-outline btn-small" onclick="toggleEditRow('edit-vehicle-{{ v.vehicle_id }}')">Edit</button>
         <form method="post" action="/vehicles/{{ v.vehicle_id }}/deactivate" onsubmit="return confirm('Remove {{ v.registration }} from the active fleet list?');">
@@ -44,15 +33,13 @@
       </td>
     </tr>
     <tr class="edit-row" id="edit-vehicle-{{ v.vehicle_id }}">
-      <td colspan="4">
+      <td colspan="3">
         <div class="card-inline">
           <form method="post" action="/vehicles/{{ v.vehicle_id }}/edit">
             <div class="grid-2">
               <div><label>Registration</label><input type="text" name="registration" required value="{{ v.registration }}"></div>
               <div><label>Description</label><input type="text" name="description" value="{{ v.description }}"></div>
             </div>
-            <label>Traccar device ID (optional)</label>
-            <input type="text" name="traccar_device_id" value="{{ v.traccar_device_id or '' }}">
             <div style="margin-top:12px;display:flex;gap:8px;">
               <button class="btn btn-primary btn-small" type="submit">Save changes</button>
               <button class="btn btn-outline btn-small" type="button" onclick="toggleEditRow('edit-vehicle-{{ v.vehicle_id }}')">Cancel</button>

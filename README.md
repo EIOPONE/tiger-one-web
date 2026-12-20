@@ -94,25 +94,27 @@ the POD and sales-report PDFs — tested with a 30-line quote to confirm
 the item table paginates correctly across pages, header row repeating on
 each page, before this was called done.
 
-## Truck tracking (Traccar) and live ETAs
+## Driver tracking (Traccar, via the driver's tablet) and live ETAs
 
 Live and confirmed working against a real Traccar server (self-hosted on
 Hetzner), not just the simulated one used in tests.
 
-- **/vehicles** has a Traccar device ID field per vehicle — this is the
-  identifier typed into Traccar Client on that vehicle's tablet, linking
-  Tiger One's vehicle record to Traccar's device record.
+- **Drivers are tracked, not vehicles.** The **/drivers** page has a *Tracking
+  device ID* per driver — the Device identifier typed into the Traccar Client
+  app on that driver's tablet. The **Vehicles** list stays purely for choosing
+  which vehicle a driver has on each job.
 - A background task polls Traccar's REST API every 30 seconds and updates
-  each linked vehicle's last known position — only runs at all if
+  each linked driver's last known position — only runs at all if
   `TRACCAR_URL`, `TRACCAR_USERNAME` and `TRACCAR_PASSWORD` are set as
   environment variables.
-- **/vehicles/map** shows every vehicle with a known position as a live
-  pin (Leaflet + OpenStreetMap, no API key needed), auto-refreshing.
+- **/drivers/map** (the old /vehicles/map redirects there) shows every driver
+  with a known position as a live pin, labelled with their name, the vehicle and
+  the job they're on (Leaflet + OpenStreetMap, no API key needed), auto-refreshing.
 - A Traccar outage (or it simply not being configured) never breaks
   anything else — same principle as the Xero integration.
 
 **ETA on the dashboard's job cards** — once a delivery is En Route and
-its vehicle has a recent position, the job card shows "ETA n min" next
+its driver's tablet has a recent position, the job card shows "ETA n min" next
 to the status pill. Calculated using free OpenStreetMap-ecosystem
 services deliberately, not Google — **Nominatim** to turn the site
 address into coordinates (geocoded once per order, then cached, not
@@ -126,7 +128,7 @@ Both calls are wired into the *same* 30-second background cycle that
 already syncs Traccar positions — not triggered by a dashboard page
 load — specifically so refreshing the dashboard (or several people
 having it open at once) never hammers those free public services.
-A vehicle that hasn't reported a position in the last 10 minutes is
+A driver whose tablet hasn't reported a position in the last 10 minutes is
 skipped rather than shown a stale, misleading ETA.
 
 I could not test the live OSRM/Nominatim calls myself — this sandbox

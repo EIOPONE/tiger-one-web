@@ -1,7 +1,7 @@
 {% extends "base.html" %}
-{% block title %}Fleet Map — Tiger One{% endblock %}
-{% block page_title %}Fleet map{% endblock %}
-{% block page_subtitle %}Live positions from Traccar, updating automatically. Only vehicles with a known position show up.{% endblock %}
+{% block title %}Live Driver Map — Tiger One{% endblock %}
+{% block page_title %}Live driver map{% endblock %}
+{% block page_subtitle %}Each pin is a driver's tablet (tracked through Traccar), updating automatically — with the vehicle and job they're on. Only drivers with a known position show up.{% endblock %}
 {% block content %}
 
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
@@ -11,7 +11,7 @@
   <div id="fleet-map" style="height:520px;width:100%;"></div>
 </div>
 <div id="fleet-empty" class="card" style="display:none;">
-  <div class="empty">No vehicles are reporting a position yet — link a vehicle to a Traccar device on the Vehicles page, and make sure Traccar's set up and reporting.</div>
+  <div class="empty">No drivers are reporting a position yet — put each driver's tracking device ID on the Drivers page, make sure the Traccar Client app is running on their tablet, and that Traccar is set up.</div>
 </div>
 
 <script>
@@ -21,7 +21,8 @@
     maxZoom: 19,
   }).addTo(map);
 
-  const markers = {};  // vehicle_id -> L.marker
+  const markers = {};  // driver_id -> L.marker
+  function esc(t) { const d = document.createElement('div'); d.textContent = t == null ? '' : String(t); return d.innerHTML; }
 
   function timeAgo(iso) {
     if (!iso) return 'no fix yet';
@@ -34,9 +35,9 @@
 
   async function refreshFleetMap() {
     try {
-      const res = await fetch('/api/vehicles/positions');
+      const res = await fetch('/api/drivers/positions');
       if (!res.ok) return;
-      const vehicles = await res.json();
+      const vehicles = await res.json();  // drivers
 
       document.getElementById('fleet-empty').style.display = vehicles.length ? 'none' : 'block';
       document.getElementById('fleet-map').style.display = vehicles.length ? 'block' : 'none';
@@ -44,16 +45,16 @@
 
       const seen = new Set();
       vehicles.forEach(v => {
-        seen.add(v.vehicle_id);
-        const label = `<b>${v.registration}</b>${v.description ? ' — ' + v.description : ''}<br>${timeAgo(v.last_position_at)}`;
-        if (markers[v.vehicle_id]) {
-          markers[v.vehicle_id].setLatLng([v.latitude, v.longitude]);
-          markers[v.vehicle_id].setPopupContent(label);
+        seen.add(v.driver_id);
+        const label = `<b>${esc(v.name)}</b>${v.vehicle ? ' · ' + esc(v.vehicle) : ''}${v.job ? '<br>' + esc(v.job) : ''}<br>${timeAgo(v.last_position_at)}`;
+        if (markers[v.driver_id]) {
+          markers[v.driver_id].setLatLng([v.latitude, v.longitude]);
+          markers[v.driver_id].setPopupContent(label);
         } else {
-          markers[v.vehicle_id] = L.marker([v.latitude, v.longitude]).addTo(map).bindPopup(label);
+          markers[v.driver_id] = L.marker([v.latitude, v.longitude]).addTo(map).bindPopup(label);
         }
       });
-      // Drop pins for vehicles that no longer have a position (e.g. unlinked from Traccar)
+      // Drop pins for drivers that no longer have a position (e.g. tablet unlinked)
       Object.keys(markers).forEach(id => {
         if (!seen.has(Number(id))) { map.removeLayer(markers[id]); delete markers[id]; }
       });

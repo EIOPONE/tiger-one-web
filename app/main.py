@@ -67,7 +67,7 @@ async def _traccar_poll_loop():
         try:
             def _sync():
                 with get_session() as db:
-                    crud.sync_vehicle_positions(db, TRACCAR_URL, TRACCAR_USERNAME, TRACCAR_PASSWORD)
+                    crud.sync_driver_positions(db, TRACCAR_URL, TRACCAR_USERNAME, TRACCAR_PASSWORD)
                     crud.refresh_etas_for_active_deliveries(db)
             await asyncio.to_thread(_sync)
         except Exception:
@@ -1587,24 +1587,24 @@ def drivers_page(request: Request, db: Session = Depends(db_dependency)):
 @app.post("/drivers/new")
 def drivers_new(
     request: Request, full_name: str = Form(...), username: str = Form(...), pin: str = Form(...),
-    db: Session = Depends(db_dependency),
+    traccar_device_id: str = Form(""), db: Session = Depends(db_dependency),
 ):
     user = require_office_user(request, db)
     if isinstance(user, RedirectResponse):
         return user
-    crud.create_driver(db, full_name, username, pin)
+    crud.create_driver(db, full_name, username, pin, traccar_device_id)
     return RedirectResponse("/drivers", status_code=303)
 
 
 @app.post("/drivers/{driver_user_id}/edit")
 def drivers_edit(
     request: Request, driver_user_id: int, full_name: str = Form(...), username: str = Form(...),
-    pin: str = Form(""), db: Session = Depends(db_dependency),
+    pin: str = Form(""), traccar_device_id: str = Form(""), db: Session = Depends(db_dependency),
 ):
     user = require_office_user(request, db)
     if isinstance(user, RedirectResponse):
         return user
-    crud.update_driver(db, driver_user_id, full_name, username, pin)
+    crud.update_driver(db, driver_user_id, full_name, username, pin, traccar_device_id)
     return RedirectResponse("/drivers", status_code=303)
 
 
@@ -1629,49 +1629,62 @@ def vehicles_page(request: Request, db: Session = Depends(db_dependency)):
     })
 
 
-@app.get("/vehicles/map", response_class=HTMLResponse)
-def vehicles_map_page(request: Request, db: Session = Depends(db_dependency)):
+@app.get("/vehicles/map")
+def vehicles_map_redirect():
+    return RedirectResponse("/drivers/map", status_code=303)
+
+
+@app.get("/drivers/map", response_class=HTMLResponse)
+def drivers_map_page(request: Request, db: Session = Depends(db_dependency)):
     user = require_office_user(request, db)
     if isinstance(user, RedirectResponse):
         return user
     return templates.TemplateResponse(request, "vehicles_map.html", {
-        "user": user, "active": "vehicles",
+        "user": user, "active": "drivers",
     })
 
 
-@app.get("/api/vehicles/positions")
-def vehicles_positions(request: Request, db: Session = Depends(db_dependency)):
-    """Feeds the fleet map — polled every ~20s from the browser so pins
-    move without a page reload."""
+@app.get("/api/drivers/positions")
+def drivers_positions(request: Request, db: Session = Depends(db_dependency)):
+    """Feeds the live map — polled every ~20s from the browser so pins move without a reload.
+    Each pin is a driver's tablet, labelled with the vehicle and job they're on."""
     user = require_office_user(request, db)
     if isinstance(user, RedirectResponse):
         return user
-    vehicles = crud.list_vehicles(db)
-    return [{
-        "vehicle_id": v.vehicle_id, "registration": v.registration, "description": v.description,
-        "latitude": float(v.last_latitude) if v.last_latitude is not None else None,
-        "longitude": float(v.last_longitude) if v.last_longitude is not None else None,
-        "last_position_at": tz.utc_iso(v.last_position_at),
-    } for v in vehicles if v.last_latitude is not None and v.last_longitude is not None]
+    out = []
+    for d in crud.list_drivers(db):
+        if d.last_latitude is None or d.last_longitude is None:
+            continue
+        delivery = crud.driver_current_delivery(db, d.user_id)
+        vehicle = ""
+        if delivery:
+            vehicle = delivery.vehicle_ref.registration if delivery.vehicle_ref else (delivery.vehicle or "")
+        out.append({
+            "driver_id": d.user_id, "name": d.full_name, "vehicle": vehicle,
+            "job": (f"{delivery.order.order_number} · {delivery.order.project or delivery.order.customer.display_name} ({delivery.status})" if delivery else ""),
+            "latitude": float(d.last_latitude), "longitude": float(d.last_longitude),
+            "last_position_at": tz.utc_iso(d.last_position_at),
+        })
+    return out
 
 
 @app.post("/vehicles/new")
 def vehicles_new(request: Request, registration: str = Form(...), description: str = Form(""),
-                  traccar_device_id: str = Form(""), db: Session = Depends(db_dependency)):
+                  db: Session = Depends(db_dependency)):
     user = require_office_user(request, db)
     if isinstance(user, RedirectResponse):
         return user
-    crud.save_vehicle(db, registration, description, traccar_device_id)
+    crud.save_vehicle(db, registration, description)
     return RedirectResponse("/vehicles", status_code=303)
 
 
 @app.post("/vehicles/{vehicle_id}/edit")
 def vehicles_edit(request: Request, vehicle_id: int, registration: str = Form(...), description: str = Form(""),
-                   traccar_device_id: str = Form(""), db: Session = Depends(db_dependency)):
+                   db: Session = Depends(db_dependency)):
     user = require_office_user(request, db)
     if isinstance(user, RedirectResponse):
         return user
-    crud.save_vehicle(db, registration, description, traccar_device_id, vehicle_id=vehicle_id)
+    crud.save_vehicle(db, registration, description, vehicle_id=vehicle_id)
     return RedirectResponse("/vehicles", status_code=303)
 
 
