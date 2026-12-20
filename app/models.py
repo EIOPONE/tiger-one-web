@@ -15,7 +15,7 @@ from sqlalchemy import (
     CheckConstraint, Column, Date, DateTime, ForeignKey, Integer, Numeric,
     String, UniqueConstraint, Boolean, func,
 )
-from sqlalchemy.orm import DeclarativeBase, relationship
+from sqlalchemy.orm import DeclarativeBase, backref, relationship
 
 
 class Base(DeclarativeBase):
@@ -358,7 +358,7 @@ class Invoice(Base):
     created_by = Column(String, nullable=False, default="")
     created_at = Column(DateTime, nullable=False, server_default=func.now())
 
-    order = relationship("Order", backref="invoices")
+    order = relationship("Order", backref=backref("invoices", cascade="all, delete-orphan"))
     customer = relationship("Customer")
     lines = relationship("InvoiceLine", cascade="all, delete-orphan", backref="invoice", order_by="InvoiceLine.line_id")
 

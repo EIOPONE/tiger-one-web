@@ -99,3 +99,17 @@ def test_whatsapp_number_formats():
     assert crud.whatsapp_number(C) == "447123456789"
     C.mobile = "+44 7123 456789"; assert crud.whatsapp_number(C) == "447123456789"
     C.mobile = "00447123456789"; assert crud.whatsapp_number(C) == "447123456789"
+
+
+def test_deleting_an_order_removes_its_invoices_credit_notes_and_extras(db):
+    order, _ = _order_with_extra(db)
+    inv = crud.create_invoice_for_order(db, order, "Office")
+    crud.mark_invoice_sent(db, inv, "email")
+    crud.revise_invoice(db, inv, "Office")      # credit note + new draft
+    db.commit()
+    assert len(order.invoices) >= 2
+    oid = order.order_id
+    crud.delete_order(db, oid)
+    db.commit()
+    assert db.get(models.Order, oid) is None
+    assert db.query(models.Invoice).filter_by(order_id=oid).count() == 0

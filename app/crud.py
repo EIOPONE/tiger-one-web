@@ -915,11 +915,16 @@ def set_order_allocate_stock(db: Session, order_id: int, allocate: bool) -> mode
 def delete_order(db: Session, order_id: int) -> None:
     """Admin-only, same principle as delete_quote — a hard delete for
     cleaning up test/skewed data. Items, reservations, deliveries and
-    their GPS pings all cascade automatically. Note: if this order was
+    their GPS pings, extras and Tiger One invoices/credit notes all cascade automatically. Note: if this order was
     already pushed to Xero as an invoice, deleting it here does NOT
     remove or void that invoice in Xero — only the Tiger One record."""
     order = db.get(models.Order, order_id)
     if order:
+        # Credit notes point at the invoice they cancel; unlink those first so the
+        # invoices can be deleted together in any order without a FK violation.
+        for inv in order.invoices:
+            inv.credits_invoice_id = None
+        db.flush()
         db.delete(order)
         db.flush()
 
