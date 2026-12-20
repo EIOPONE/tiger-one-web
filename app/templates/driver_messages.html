@@ -36,7 +36,7 @@
   <header><h1>Messages</h1><p>Chat with the office — everything stays in one place</p></header>
   <nav class="tabbar">
     <a href="/driver"><span class="icon">🏠</span>Home</a>
-    <a href="/driver/vehicle-check"><span class="icon">📋</span>Vehicle Check</a>
+    {% if vehicle_checks_enabled %}<a href="/driver/vehicle-check"><span class="icon">📋</span>Vehicle Check</a>{% endif %}
     <a href="/driver/messages" class="active"><span class="icon">💬</span>Messages</a>
     <form method="post" action="/web-logout"><button type="submit"><span class="icon">🔒</span>Log out</button></form>
   </nav>

@@ -61,7 +61,7 @@
   </header>
   <nav class="tabbar">
     <a href="/driver"><span class="icon">🏠</span>Home</a>
-    <a href="/driver/vehicle-check"><span class="icon">📋</span>Vehicle Check</a>
+    {% if vehicle_checks_enabled %}<a href="/driver/vehicle-check"><span class="icon">📋</span>Vehicle Check</a>{% endif %}
     <a href="/driver/messages"><span class="icon">💬</span>Messages <span id="msg-badge" style="display:none;background:#E5484D;color:#fff;border-radius:999px;padding:0 6px;font-size:10px;">0</span></a>
     <form method="post" action="/web-logout"><button type="submit"><span class="icon">🔒</span>Log out</button></form>
   </nav>

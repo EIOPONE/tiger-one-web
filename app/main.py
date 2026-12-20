@@ -42,6 +42,10 @@ TRACCAR_PASSWORD = os.environ.get("TRACCAR_PASSWORD", "")
 app = FastAPI(title="Tiger One")
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 templates.env.filters["uk_time"] = tz.uk_time_str
+# Phased roll-out: the driver-app daily vehicle check is switched off for the
+# first live testing. Set VEHICLE_CHECKS_ENABLED=1 in Render to bring it back.
+VEHICLE_CHECKS_ENABLED = os.environ.get("VEHICLE_CHECKS_ENABLED", "").strip().lower() in ("1", "true", "yes", "on")
+templates.env.globals["vehicle_checks_enabled"] = VEHICLE_CHECKS_ENABLED
 templates.env.globals["vapid_public_key"] = push_client.VAPID_PUBLIC_KEY if push_client.is_configured() else ""
 app.mount("/uploads", StaticFiles(directory=str(UPLOAD_DIR)), name="uploads")
 app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
@@ -2423,6 +2427,8 @@ def driver_clock_action(token: str, driver_id: int = Form(...), pin: str = Form(
 
 @app.get("/driver/vehicle-check", response_class=HTMLResponse)
 def driver_vehicle_check_page(request: Request, db: Session = Depends(db_dependency)):
+    if not VEHICLE_CHECKS_ENABLED:
+        return RedirectResponse("/driver", status_code=303)
     user = get_user_or_none(request, db)
     if not user:
         return RedirectResponse("/driver/login", status_code=303)
@@ -2433,6 +2439,8 @@ def driver_vehicle_check_page(request: Request, db: Session = Depends(db_depende
 
 @app.post("/driver/vehicle-check/submit")
 async def driver_vehicle_check_submit(request: Request, db: Session = Depends(db_dependency)):
+    if not VEHICLE_CHECKS_ENABLED:
+        return RedirectResponse("/driver", status_code=303)
     user = get_user_or_none(request, db)
     if not user:
         return RedirectResponse("/driver/login", status_code=303)
