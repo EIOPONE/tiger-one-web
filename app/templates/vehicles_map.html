@@ -46,7 +46,7 @@
       const seen = new Set();
       vehicles.forEach(v => {
         seen.add(v.driver_id);
-        const label = `<b>${esc(v.name)}</b>${v.vehicle ? ' · ' + esc(v.vehicle) : ''}${v.job ? '<br>' + esc(v.job) : ''}<br>${timeAgo(v.last_position_at)}`;
+        const label = `<b>${esc(v.name)}</b>${v.vehicle ? ' · ' + esc(v.vehicle) : ''}${v.job ? '<br>' + esc(v.job) : ''}${v.phone ? '<br>📞 <a href="tel:' + esc(v.phone.replace(/[^0-9+]/g, '')) + '">' + esc(v.phone) + '</a>' : ''}<br>${timeAgo(v.last_position_at)}`;
         if (markers[v.driver_id]) {
           markers[v.driver_id].setLatLng([v.latitude, v.longitude]);
           markers[v.driver_id].setPopupContent(label);

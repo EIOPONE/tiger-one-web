@@ -106,3 +106,14 @@ def test_map_label_uses_drivers_current_vehicle_and_job(db, fake_traccar):
     db.commit()
     assert crud.driver_current_delivery(db, delivery.driver_user_id) is delivery
     assert delivery.vehicle_ref.registration == "TC01"
+
+
+def test_driver_phone_number_saved_edited_and_kept_when_not_sent(db):
+    d = crud.create_driver(db, "Dan", "dan", "4821", phone_number=" 07700 900123 ")
+    assert d.phone_number == "07700 900123"
+    crud.update_driver(db, d.user_id, "Dan", "dan", "")            # not sent -> unchanged
+    assert d.phone_number == "07700 900123"
+    crud.update_driver(db, d.user_id, "Dan", "dan", "", None, "07700 900456")
+    assert d.phone_number == "07700 900456"
+    crud.update_driver(db, d.user_id, "Dan", "dan", "", None, "")  # cleared
+    assert d.phone_number is None

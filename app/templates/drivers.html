@@ -13,6 +13,8 @@
       <div><label for="username">Username</label><input type="text" id="username" name="username" required placeholder="e.g. dan"></div>
       <div><label for="pin">PIN (4–6 digits)</label><input type="text" inputmode="numeric" pattern="[0-9]{4,6}" id="pin" name="pin" required placeholder="e.g. 4821"></div>
     </div>
+    <label for="phone_number" style="margin-top:10px;">Tablet phone number (optional)</label>
+    <input type="tel" id="phone_number" name="phone_number" placeholder="the number of the SIM in this driver's 4G tablet">
     <label for="traccar_device_id" style="margin-top:10px;">Tracking device ID (optional)</label>
     <input type="text" id="traccar_device_id" name="traccar_device_id" placeholder="the Device identifier typed into the Traccar Client app on this driver's tablet, e.g. dan-tablet">
     <p class="muted" style="font-size:13px;margin-top:2px;">The driver signs in at <strong>/driver/login</strong> — no username typing needed, they just tap their name and enter this PIN.</p>
@@ -24,11 +26,12 @@
   <h2>All drivers</h2>
   {% if drivers %}
   <table>
-    <tr><th>Name</th><th>Username</th><th>Live tracking (tablet)</th><th></th></tr>
+    <tr><th>Name</th><th>Username</th><th>Phone</th><th>Live tracking (tablet)</th><th></th></tr>
     {% for d in drivers %}
     <tr>
       <td>{{ d.full_name }}</td>
       <td class="muted">{{ d.username }}</td>
+      <td>{% if d.phone_number %}<a href="tel:{{ d.phone_number | replace(' ', '') }}">{{ d.phone_number }}</a>{% else %}<span class="muted">—</span>{% endif %}</td>
       <td>
         {% if not d.traccar_device_id %}<span class="muted">No tablet linked</span>
         {% elif d.last_position_at %}<span class="pill pill-completed">● Last seen {{ d.last_position_at | uk_time }}</span>
@@ -42,7 +45,7 @@
       </td>
     </tr>
     <tr class="edit-row" id="edit-driver-{{ d.user_id }}">
-      <td colspan="4">
+      <td colspan="5">
         <div class="card-inline">
           <form method="post" action="/drivers/{{ d.user_id }}/edit">
             <div class="grid-3">
@@ -50,6 +53,8 @@
               <div><label>Username</label><input type="text" name="username" required value="{{ d.username }}"></div>
               <div><label>New PIN (leave blank to keep current)</label><input type="text" inputmode="numeric" pattern="[0-9]{4,6}" name="pin" placeholder="e.g. 4821"></div>
             </div>
+            <label style="margin-top:10px;">Tablet phone number</label>
+            <input type="tel" name="phone_number" value="{{ d.phone_number or '' }}">
             <label style="margin-top:10px;">Tracking device ID (the Device identifier in Traccar Client on this driver's tablet; blank = not tracked)</label>
             <input type="text" name="traccar_device_id" value="{{ d.traccar_device_id or '' }}">
             <div style="margin-top:12px;display:flex;gap:8px;">

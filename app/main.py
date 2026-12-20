@@ -1591,24 +1591,24 @@ def drivers_page(request: Request, db: Session = Depends(db_dependency)):
 @app.post("/drivers/new")
 def drivers_new(
     request: Request, full_name: str = Form(...), username: str = Form(...), pin: str = Form(...),
-    traccar_device_id: str = Form(""), db: Session = Depends(db_dependency),
+    traccar_device_id: str = Form(""), phone_number: str = Form(""), db: Session = Depends(db_dependency),
 ):
     user = require_office_user(request, db)
     if isinstance(user, RedirectResponse):
         return user
-    crud.create_driver(db, full_name, username, pin, traccar_device_id)
+    crud.create_driver(db, full_name, username, pin, traccar_device_id, phone_number)
     return RedirectResponse("/drivers", status_code=303)
 
 
 @app.post("/drivers/{driver_user_id}/edit")
 def drivers_edit(
     request: Request, driver_user_id: int, full_name: str = Form(...), username: str = Form(...),
-    pin: str = Form(""), traccar_device_id: str = Form(""), db: Session = Depends(db_dependency),
+    pin: str = Form(""), traccar_device_id: str = Form(""), phone_number: str = Form(""), db: Session = Depends(db_dependency),
 ):
     user = require_office_user(request, db)
     if isinstance(user, RedirectResponse):
         return user
-    crud.update_driver(db, driver_user_id, full_name, username, pin, traccar_device_id)
+    crud.update_driver(db, driver_user_id, full_name, username, pin, traccar_device_id, phone_number)
     return RedirectResponse("/drivers", status_code=303)
 
 
@@ -1664,7 +1664,7 @@ def drivers_positions(request: Request, db: Session = Depends(db_dependency)):
         if delivery:
             vehicle = delivery.vehicle_ref.registration if delivery.vehicle_ref else (delivery.vehicle or "")
         out.append({
-            "driver_id": d.user_id, "name": d.full_name, "vehicle": vehicle,
+            "driver_id": d.user_id, "name": d.full_name, "phone": d.phone_number or "", "vehicle": vehicle,
             "job": (f"{delivery.order.order_number} · {delivery.order.project or delivery.order.customer.display_name} ({delivery.status})" if delivery else ""),
             "latitude": float(d.last_latitude), "longitude": float(d.last_longitude),
             "last_position_at": tz.utc_iso(d.last_position_at),

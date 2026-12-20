@@ -90,12 +90,13 @@ def deactivate_office_user(db: Session, user_id: int) -> None:
         db.flush()
 
 
-def create_driver(db: Session, full_name: str, username: str, pin: str, traccar_device_id: str = "") -> models.AppUser:
+def create_driver(db: Session, full_name: str, username: str, pin: str, traccar_device_id: str = "", phone_number: str = "") -> models.AppUser:
     """A driver account authenticates with a short PIN instead of a password —
     same hashing underneath (crud.authenticate doesn't care which it was)."""
     driver = models.AppUser(
         username=username.strip().lower(), password_hash=hash_password(pin),
         full_name=full_name.strip(), role="Driver", traccar_device_id=(traccar_device_id or "").strip() or None,
+        phone_number=(phone_number or "").strip() or None,
     )
     db.add(driver)
     db.flush()
@@ -103,7 +104,7 @@ def create_driver(db: Session, full_name: str, username: str, pin: str, traccar_
 
 
 def update_driver(db: Session, driver_user_id: int, full_name: str, username: str, pin: str = "",
-                  traccar_device_id: str | None = None) -> models.AppUser:
+                  traccar_device_id: str | None = None, phone_number: str | None = None) -> models.AppUser:
     """Edits a driver account in place. PIN is only changed if a new one is
     actually typed — leaving it blank keeps the existing PIN."""
     driver = db.get(models.AppUser, driver_user_id)
@@ -118,6 +119,8 @@ def update_driver(db: Session, driver_user_id: int, full_name: str, username: st
         if new_id != driver.traccar_device_id:
             driver.traccar_device_id = new_id
             driver.last_latitude = driver.last_longitude = driver.last_position_at = None  # old tablet's position no longer applies
+    if phone_number is not None:
+        driver.phone_number = phone_number.strip() or None
     db.flush()
     return driver
 

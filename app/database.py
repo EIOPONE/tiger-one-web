@@ -37,6 +37,7 @@ SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False
 # changes need to be safer/reversible than "add a nullable column".
 _LIGHT_MIGRATIONS = [
     "ALTER TABLE app_users ADD COLUMN IF NOT EXISTS traccar_device_id VARCHAR",
+    "ALTER TABLE app_users ADD COLUMN IF NOT EXISTS phone_number VARCHAR",
     "ALTER TABLE app_users ADD COLUMN IF NOT EXISTS last_latitude NUMERIC(9,6)",
     "ALTER TABLE app_users ADD COLUMN IF NOT EXISTS last_longitude NUMERIC(9,6)",
     "ALTER TABLE app_users ADD COLUMN IF NOT EXISTS last_position_at TIMESTAMP",

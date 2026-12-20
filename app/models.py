@@ -35,6 +35,7 @@ class AppUser(Base):
     # the identifier typed into Traccar Client on this driver's tablet, and the
     # latest position the Traccar sync pulled for it.
     traccar_device_id = Column(String, nullable=True)
+    phone_number = Column(String, nullable=True)   # the driver's tablet SIM (4G), for calling/texting from the office
     last_latitude = Column(Numeric(9, 6), nullable=True)
     last_longitude = Column(Numeric(9, 6), nullable=True)
     last_position_at = Column(DateTime, nullable=True)
