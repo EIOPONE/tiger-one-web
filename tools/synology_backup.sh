@@ -10,8 +10,8 @@
 # Keeps backups for KEEP_DAYS days, then deletes older ones.
 
 URL="https://tigerone.app/backup/download"
-TOKEN="PUT-THE-SAME-BACKUP_TOKEN-HERE"
-DEST="/volume1/backups/tiger-one"
+TOKEN="awEWepITHulhb15oJ24QvjAMR0z9GsV7"
+DEST="\\dannas\home\Tiger One Backup"
 KEEP_DAYS=30
 
 mkdir -p "$DEST"
