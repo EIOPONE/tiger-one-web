@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hmac
 import os
 import asyncio
 import json
@@ -11,7 +12,7 @@ from pathlib import Path
 from typing import Optional
 
 import requests
-from fastapi import Body, Depends, FastAPI, Form, HTTPException, Request, UploadFile, File
+from fastapi import BackgroundTasks, Body, Depends, FastAPI, Form, HTTPException, Request, UploadFile, File
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, FileResponse, Response
 from fastapi.templating import Jinja2Templates
 from fastapi.staticfiles import StaticFiles
@@ -19,12 +20,12 @@ from itsdangerous import BadSignature, URLSafeSerializer
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from . import crud, models
+from . import backup, crud, models
 from . import invoice_pdf, pod_pdf, xero_client, report_pdf, quote_pdf, timesheet_pdf
 from . import tz
 from . import push_client
 from . import google_client
-from .database import get_session, init_db
+from .database import engine, get_session, init_db
 
 BASE_DIR = Path(__file__).resolve().parent
 UPLOAD_DIR = Path(os.environ.get("UPLOAD_DIR", BASE_DIR.parent / "uploads"))
@@ -1503,6 +1504,33 @@ async def admin_invoicing_settings(request: Request, db: Session = Depends(db_de
     return RedirectResponse("/admin/settings?saved=1", status_code=303)
 
 
+def _backup_response(background: BackgroundTasks, filename_prefix: str = "tiger-one-backup"):
+    path = backup.create_backup(engine, UPLOAD_DIR)
+    background.add_task(path.unlink, missing_ok=True)   # temp file is removed once it has been sent
+    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d_%H%M")
+    return FileResponse(path, media_type="application/zip", filename=f"{filename_prefix}-{stamp}.zip", background=background)
+
+
+@app.get("/admin/backup/download")
+def admin_backup_download(request: Request, background: BackgroundTasks, db: Session = Depends(db_dependency)):
+    """Admin 'Download a backup now' button (Settings -> Backups)."""
+    user = require_admin_user(request, db)
+    if isinstance(user, RedirectResponse):
+        return user
+    return _backup_response(background)
+
+
+@app.get("/backup/download")
+def scheduled_backup_download(request: Request, background: BackgroundTasks):
+    """For the home Synology's scheduled job: send the BACKUP_TOKEN env var as
+    'Authorization: Bearer <token>'. Disabled entirely until BACKUP_TOKEN is set."""
+    token = os.environ.get("BACKUP_TOKEN", "").strip()
+    sent = request.headers.get("authorization", "")
+    if not token or len(token) < 20 or not hmac.compare_digest(sent, f"Bearer {token}"):
+        raise HTTPException(status_code=404)   # 404, not 401: don't advertise that the endpoint exists
+    return _backup_response(background)
+
+
 @app.get("/admin/settings", response_class=HTMLResponse)
 def admin_settings_page(request: Request, db: Session = Depends(db_dependency)):
     user = require_admin_user(request, db)
@@ -1516,6 +1544,7 @@ def admin_settings_page(request: Request, db: Session = Depends(db_dependency)):
         "calendar_embed": crud.calendar_embed_url(db),
         "calendar_error": request.query_params.get("calendar_error", ""),
         "calendar_saved": request.query_params.get("calendar_saved", ""),
+        "backup_token_set": len(os.environ.get("BACKUP_TOKEN", "").strip()) >= 20,
         "inv": crud.invoice_settings(db), "invoice_error": request.query_params.get("invoice_error", ""),
         "saved": request.query_params.get("saved", ""),
     })

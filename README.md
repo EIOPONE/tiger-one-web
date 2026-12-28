@@ -614,3 +614,19 @@ pytest tests/ -v
    — this returns a `driver_link` like `/d/<token>`.
 4. Open that link on a phone (or in a browser with location permission
    allowed) to see the driver's view, GPS pinging, and the sign-off form.
+
+
+## Backups (off Render)
+
+`app/backup.py` builds one zip containing **every table and the uploads folder**
+(POD signatures and delivery photos, which live outside the database).
+
+- **Settings -> Backups -> Download a backup now** (admin) for an on-demand copy.
+- **Automatic:** set `BACKUP_TOKEN` (20+ random characters) in Render. The home Synology
+  runs `tools/synology_backup.sh` from Task Scheduler (e.g. 06:00 and 18:00). It sends the
+  token as `Authorization: Bearer ...`, checks the zip is readable and keeps 30 days.
+  Without the token the endpoint answers 404.
+- **Restore:** into a fresh, empty database -
+  `DATABASE_URL=... UPLOAD_DIR=... python tools/restore_backup.py <backup.zip>`.
+  It refuses to run against a database that already has data.
+- Treat backups as sensitive: they hold customer data and password hashes.

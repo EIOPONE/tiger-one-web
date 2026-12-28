@@ -4,6 +4,13 @@
 {% block page_subtitle %}Admin-only — manage the dropdown option lists used elsewhere in Tiger One.{% endblock %}
 {% block content %}
 
+<div class="card" id="backups">
+  <h2>Backups</h2>
+  <p class="muted" style="font-size:13px;">One zip with every table <strong>and</strong> the signature/photo files. Keep copies somewhere that isn't Render — the home Synology job in <code>tools/</code> fetches one automatically twice a day. Backups contain customer data and login hashes, so store them privately.</p>
+  <a class="btn btn-primary" href="/admin/backup/download">⬇ Download a backup now</a>
+  <p style="font-size:13px;margin-top:12px;">Automatic (Synology) access: {% if backup_token_set %}<span class="pill pill-completed">Enabled</span>{% else %}<span class="muted">Off — add a <code>BACKUP_TOKEN</code> (20+ random characters) in Render's environment settings to switch it on.</span>{% endif %}</p>
+</div>
+
 <div class="card" id="calendar">
   <h2>Home calendar (Google Calendar)</h2>
   <p class="muted" style="font-size:13px;">Shows your Google Calendar on the Home screen, with Google's own colours. No keys or logins to set up in Tiger One.</p>

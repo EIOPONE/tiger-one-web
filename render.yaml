@@ -12,6 +12,8 @@ services:
           property: connectionString
       - key: SECRET_KEY
         generateValue: true
+      - key: BACKUP_TOKEN        # secret for the Synology backup puller (20+ random chars); set in the dashboard
+        sync: false
       - key: PYTHON_VERSION
         value: 3.12.0
 
